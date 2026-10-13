@@ -1,49 +1,58 @@
 # agy-mcp
 
-MCP server that lets Claude Code delegate tasks to Google's [Antigravity CLI](https://antigravity.google/docs/cli/) (`agy`) — using the user's **Google AI subscription quota** (Free/Pro/Ultra) instead of separate per-token API billing.
+MCP server that lets Claude Code (or any MCP client) delegate tasks to Google's [Antigravity CLI](https://antigravity.google/docs/cli/) (`agy`). Calls draw on your **Google AI subscription quota** (Free/Pro/Ultra) instead of per-token API billing.
 
-## Why this exists
+Install it once and it keeps itself current:
 
-The `@rlabs-inc/gemini-mcp` route calls the raw Gemini API, which Google bills separately from a Google AI Pro/Ultra subscription. `agy` authenticates with a Google account directly and draws on that account's Antigravity plan quota instead — so it's the only way to actually spend subscription quota rather than API tokens.
+- **Live model catalog.** Models come from `agy models` on every call, and `agy_recommend_model` picks by family, version and tier. When Google ships a new Gemini, it's used automatically.
+- **Live CLI options.** Effort levels are read from the installed CLI's `--help`, so new levels (`xhigh`, `max`, …) appear without an update.
+- **Drift detection.** The knowledge brief records the CLI version it was verified against. When `agy` updates, `agy_capabilities` appends the relevant entries from `agy changelog`, so the client knows what changed.
+- **Automatic error recovery.** A retired model slug, a slug that conflicts with `--effort`, or exhausted quota triggers one retry with a live substitute. The result says what was swapped (`recovered`). Unrecoverable errors come back with a `hint`.
+- **Prompting built in.** The server sends Google's Gemini prompting rules as MCP instructions, and `agy_capabilities` has the full guide.
+- **Learns from use.** `agy_usage_report` shows per-model success rate, average duration and tokens per call, logged locally.
 
 ## Tools
 
 | Tool | What it does |
 |---|---|
-| `agy_run` | Delegate a task/prompt to `agy` headlessly. Returns response + token usage. |
-| `agy_list_models` | Live model catalog (`agy models`) — never hardcoded, always current. |
-| `agy_recommend_model` | Picks the best current model slug for a task category (`bulk-cheap`, `balanced`, `hard-reasoning`, `multimodal`, `third-party`) by parsing the live catalog — auto-tracks new Google releases. |
-| `agy_list_agents` | Live list of the user's configured custom agents. |
-| `agy_check_quota` | **Real, live** plan/quota data (plan tier, credits, per-model remaining % + reset time) via `agy`'s local Connect RPC companion — zero LLM token cost. Requires an `agy` process to be currently running. |
-| `agy_usage_report` | Local fallback: cumulative token usage tallied from calls made through this MCP only. |
-| `agy_capabilities` | Knowledge brief: models, quota mechanics, effort levels, skills/subagents/plugins, permission behavior, prompting best practices, plugin ecosystem pointers. |
+| `agy_run` | Run a task headlessly. Options: model, effort, agent, JSON schema, working directory (loads that project's `.agents/` skills), `plan`/`accept-edits` mode, sandbox, extra dirs, resume. |
+| `agy_list_models` | Live model catalog. |
+| `agy_recommend_model` | Best current slug for `bulk-cheap`, `balanced`, `hard-reasoning`, `multimodal`, `third-party`. |
+| `agy_list_agents` | Your custom agents. |
+| `agy_check_quota` | Live plan/quota (remaining % and reset time per model) via agy's local RPC. No token cost. Needs a running `agy` process. |
+| `agy_usage_report` | Local per-model stats for calls made through this server. |
+| `agy_capabilities` | Prompting guide, quota mechanics, live catalog, and CLI changes since the brief was verified. |
 
 ## Setup
 
-Requires Antigravity CLI installed and authenticated (`irm https://antigravity.google/cli/install.ps1 | iex` on Windows, then run `agy` once interactively to log in with the Google account holding the subscription).
+1. Install the Antigravity CLI and sign in once interactively (run `agy`).
+2. Install this server:
+
+   ```bash
+   git clone <this repo> agy-mcp && cd agy-mcp && npm install
+   claude mcp add agy-mcp -s user -- node /absolute/path/to/agy-mcp/index.js
+   ```
+
+3. Restart Claude Code.
+
+If `agy` isn't on PATH or at its default install location, set `AGY_PATH`.
+
+## Safety
+
+`agy_run` never auto-approves tools on its own. `dangerouslySkipPermissions` approves everything, including shell commands, so only set it with the user's explicit sign-off. `mode: "plan"` and `sandbox: true` are the safer options.
+
+## Development
 
 ```bash
-npm install
+npm test        # offline unit tests (routing, recovery, hints)
+npm run smoke   # end-to-end over stdio against your real agy (uses a little quota)
 ```
 
-Registered globally for Claude Code (all projects):
+## Known limits
 
-```bash
-claude mcp add agy-mcp -s user -- node "D:\Projects\agy-mcp\index.js"
-```
+- `agy_check_quota` only works while an `agy` process is alive.
+- Prompts are passed on the command line, so on Windows keep very large inputs in files and reference their paths.
 
-Restart Claude Code sessions to pick up newly (re)registered MCP servers.
+## License
 
-If `agy` isn't at the default Windows install path (`%LOCALAPPDATA%\agy\bin\agy.exe`), set `AGY_PATH` to its full path.
-
-## Notes / known limitations
-
-- `agy_check_quota` only works while an `agy` process is alive (interactive session, or shortly after an `agy_run` call) — its RPC server exits with the process.
-- `agy_run` never sets `--dangerously-skip-permissions` on its own; that flag auto-approves every tool call (file writes, shell exec) and should only be set when the user has explicitly signed off for a given task.
-- `agy_capabilities` is a point-in-time snapshot (dated in the file). Model rosters and quota mechanics change often — Claude is instructed to WebFetch antigravity.google/docs if something looks stale.
-
-## Dev
-
-```bash
-node test/smoke.mjs   # end-to-end tool smoke test over real stdio transport
-```
+MIT

@@ -1,6 +1,6 @@
 # Antigravity CLI (`agy`) — Capabilities Brief
 
-Last verified: 2026-09-04, against Antigravity CLI v1.1.25, official docs at
+Last verified: 2026-10-14, against Antigravity CLI v1.3.4, official docs at
 antigravity.google/docs/cli/*, and live testing on this machine. Model
 rosters and quota mechanics change often — if something here looks stale,
 WebFetch antigravity.google/docs/cli/reference/ and
@@ -87,7 +87,14 @@ escalation tier) and is exactly what `agy_recommend_model` encodes.
   process is running for `agy_check_quota` to query, not as the primary
   source.
 
-## Effort levels (`--effort low|medium|high`)
+## Effort levels (`--effort`; the live list is in `agy_run`'s schema)
+
+`agy_run` reads the levels from the installed CLI's `--help` at startup
+(as of v1.3.4: low, medium, high, xhigh, max). Gemini slugs already carry a
+tier (`-low/-medium/-high`), so don't pass both a tiered slug and a
+different `effort`: the CLI rejects the combination. Since v1.3.4 a base
+model name without a tier is accepted and gets the model's default level.
+`xhigh`/`max` burn quota fast; only use them for the hardest problems.
 
 - `low` — fastest, cheapest, least reasoning. Good for: formatting,
   simple lookups, short rewrites, boilerplate.
@@ -101,10 +108,14 @@ escalation tier) and is exactly what `agy_recommend_model` encodes.
 ## Skills, Subagents, Hooks, Plugins
 
 - **Agent Skills**: packaged instructions loaded at local (workspace) or
-  global scope, browsable interactively via `/skills`. There is currently
-  no CLI subcommand to list skills headlessly — that inventory can only be
-  seen by the user running `agy` interactively. If the user tells you
-  what skills they have installed, note it; don't assume.
+  global scope, browsable interactively via `/skills`. Workspace skills,
+  rules and agents load from `.agents/` folders between the working
+  directory and the workspace root, so pass `workingDirectory` on
+  `agy_run` to give a run that project's skills. Plugins (bundles of
+  skills, MCP servers, subagents, rules, hooks) are managed with
+  `agy plugin install|list --json`; `agy plugin import claude` imports
+  Claude Code plugins. There's still no headless command that lists
+  skills.
 - **Subagents**: background tasks the main agent can spin up, monitored
   via `/agents` in an interactive session. These are the main quota-burn
   risk — a single vague instruction can fan out into 10+ model calls.
@@ -127,6 +138,9 @@ Headless mode can't show interactive approval prompts. Behavior:
   (only with explicit user sign-off, since it approves *everything*
   including shell exec) passing `dangerouslySkipPermissions: true` to
   `agy_run`.
+- Safer middle grounds on `agy_run`: `mode: "plan"` (read-only planning)
+  or `mode: "accept-edits"` (auto-approves file edits, not shell), and
+  `sandbox: true` for terminal restrictions.
 - If a response comes back empty, check `stderr` in the tool result
   before assuming the model just had nothing to say — it's very likely a
   silently-denied tool call.
@@ -179,16 +193,18 @@ Headless mode can't show interactive approval prompts. Behavior:
    result programmatically, instead of scraping prose.
 4. **Match effort to difficulty.** Default `medium`; drop to `low` for
    trivial asks; reserve `high` for genuinely hard reasoning.
-5. **State the model explicitly** when it matters (e.g. `gemini-3.1-pro-high`
-   for hard reasoning or multimodal work, a fast Flash tier for bulk/cheap
-   work, Claude/GPT-OSS models only if on Ultra and specifically wanted).
+5. **State the model explicitly** when it matters. Get the slug from
+   `agy_recommend_model` (Pro-class for hard reasoning or multimodal work
+   when the plan has one, a low Flash tier for bulk/cheap work, Claude/GPT-OSS
+   for a second opinion). Never reuse a slug from memory: they get retired.
 6. **Treat it as a worker, not a peer** — you (Claude) own the plan,
    decide what to delegate, write the prompt, and validate what comes
    back. Don't hand off ambiguous "figure this out" tasks; decompose
    first, then delegate the well-defined pieces.
-7. **Check `usage` on every result** and mention cumulative spend to the
-   user periodically via `agy_usage_report`, since there's no live quota
-   meter to fall back on.
+7. **Check `usage` on every result.** `agy_check_quota` gives live
+   remaining quota while an agy process is up. `agy_usage_report` shows
+   per-model success rate, average duration and tokens, so use it to learn
+   which models actually finish on this machine.
 8. **Apply the Gemini-specific techniques below** (context ordering,
    delimiters, few-shot, output format) on top of this general strategy —
    they're what actually moves quality/speed for Gemini specifically,
