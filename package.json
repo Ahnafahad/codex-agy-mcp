@@ -1,0 +1,18 @@
+{
+  "name": "agy-mcp",
+  "version": "1.0.0",
+  "description": "MCP server that lets Claude delegate tasks to the Antigravity CLI (agy), Google's subscription-quota coding agent",
+  "main": "index.js",
+  "type": "module",
+  "bin": {
+    "agy-mcp": "./index.js"
+  },
+  "scripts": {
+    "start": "node index.js"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "zod": "^4.5.4"
+  }
+}
