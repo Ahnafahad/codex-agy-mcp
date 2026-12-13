@@ -4,11 +4,39 @@
   "description": "MCP server that lets Claude delegate tasks to the OpenAI Codex CLI, with a live self-updating model catalog and automatic recovery from stale model names",
   "main": "index.js",
   "type": "module",
-  "bin": { "codex-mcp": "./index.js" },
-  "files": ["index.js", "lib/"],
-  "scripts": { "start": "node index.js", "test": "node --test test/unit.mjs", "smoke": "node test/smoke.mjs" },
-  "engines": { "node": ">=20" },
-  "keywords": ["mcp", "codex", "openai", "claude", "model-context-protocol"],
+  "bin": {
+    "codex-mcp": "./index.js"
+  },
+  "files": [
+    "index.js",
+    "lib/"
+  ],
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test test/unit.mjs",
+    "smoke": "node test/smoke.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "mcp",
+    "codex",
+    "openai",
+    "claude",
+    "model-context-protocol"
+  ],
   "license": "MIT",
-  "dependencies": { "@modelcontextprotocol/sdk": "^1.30.0", "zod": "^4.5.4" }
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "zod": "^4.5.4"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ahnafahad/codex-mcp.git"
+  },
+  "homepage": "https://github.com/Ahnafahad/codex-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/Ahnafahad/codex-mcp/issues"
+  }
 }

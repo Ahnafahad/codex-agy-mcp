@@ -15,7 +15,7 @@ Why another Codex MCP? Existing wrappers hardcode model names and force one onto
 
 | Tool | What it does |
 |---|---|
-| `codex_run` | Run a task (`codex exec`). Options: model, effort, sandbox, working directory, resume by `threadId`, images, JSON output schema, timeout. |
+| `codex_run` | Run a task (`codex exec`). Options: model, effort, sandbox, working directory, resume by `threadId`, images, image generation (`imageGeneration: true`), JSON output schema, timeout. |
 | `codex_review` | Built-in code review of uncommitted changes, a base branch, or a commit. |
 | `codex_list_models` | Live catalog. |
 | `codex_recommend_model` | Model and effort for `balanced`, `frontier`, `fast`. |
@@ -28,7 +28,7 @@ Why another Codex MCP? Existing wrappers hardcode model names and force one onto
 2. Install this server:
 
    ```bash
-   git clone <this repo> codex-mcp && cd codex-mcp && npm install
+   git clone https://github.com/Ahnafahad/codex-mcp.git && cd codex-mcp && npm install
    claude mcp add codex-mcp -s user -- node /absolute/path/to/codex-mcp/index.js
    ```
 

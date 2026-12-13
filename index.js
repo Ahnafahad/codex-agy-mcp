@@ -13,6 +13,8 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const text = (value) => ({
   content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }],
 });
+// Slugs go into `-c key="value"` TOML overrides, so allow only plain slug characters.
+const SLUG = /^[A-Za-z0-9._:-]+$/;
 const fail = (err) => ({ isError: true, ...text(`Error: ${err?.message ?? err}`) });
 
 const INSTRUCTIONS = `Delegates work to OpenAI's Codex CLI on the user's ChatGPT plan.
@@ -40,15 +42,16 @@ server.registerTool(
   "codex_run",
   {
     description:
-      "Runs one task through the Codex CLI headlessly (codex exec) on the user's ChatGPT plan. Codex is a full coding agent: it reads and edits files, runs tests, and searches the web. Read codex_capabilities first for the prompting guide. Returns response, threadId (to resume), token usage. Recovers automatically from rejected model names.",
+      "Runs one task through the Codex CLI headlessly (codex exec) on the user's ChatGPT plan. Codex is a full coding agent: it reads and edits files, runs tests, and searches the web. Read codex_capabilities first for the prompting guide. Can generate images with imageGeneration: true. Returns response, threadId (to resume), token usage. Recovers automatically from rejected model names.",
     inputSchema: {
       prompt: z.string().describe("Self-contained task, ideally XML-structured (<task>, output contract, verification). Sent over stdin, so length isn't limited by the command line."),
-      model: z.string().optional().describe("Model slug from codex_list_models / codex_recommend_model. Omit to use the user's config default."),
-      effort: z.string().optional().describe("Reasoning effort; valid values per model are in codex_list_models (typically low|medium|high|xhigh|max). Omit for the model's default."),
+      model: z.string().regex(SLUG).optional().describe("Model slug from codex_list_models / codex_recommend_model. Omit to use the user's config default."),
+      effort: z.string().regex(SLUG).optional().describe("Reasoning effort; valid values per model are in codex_list_models (typically low|medium|high|xhigh|max). Omit for the model's default."),
       sandbox: z.enum(["read-only", "workspace-write", "danger-full-access"]).optional().describe("read-only for analysis/review; workspace-write for edits; danger-full-access only with explicit user sign-off. Omit for the user's config."),
       workingDirectory: z.string().optional().describe("Repo/folder Codex works in (its AGENTS.md and skills load from here)."),
       threadId: z.string().optional().describe("Resume a previous run's thread; send only the follow-up instruction."),
       images: z.array(z.string()).optional().describe("Image file paths to attach (screenshots, diagrams)."),
+      imageGeneration: z.boolean().optional().describe("Set true when the task must create or edit images (Codex's image_gen tool). Headless runs use a lean profile with image generation off, so without this Codex reports the tool as unavailable."),
       outputSchema: z.string().optional().describe("JSON Schema (as a string) the final response must follow."),
       timeoutSeconds: z.number().optional().describe("Kill the run after this many seconds. Default: no limit."),
       autoRecover: z.boolean().optional().describe("Retry once on a recoverable failure (rejected model or effort). Default true."),
@@ -98,7 +101,7 @@ server.registerTool(
       base: z.string().optional().describe("Review changes against this base branch."),
       commit: z.string().optional().describe("Review the changes introduced by this commit SHA."),
       instructions: z.string().optional().describe("Optional focus, e.g. 'concurrency and error paths only'."),
-      model: z.string().optional().describe("Model slug; omit for config default."),
+      model: z.string().regex(SLUG).optional().describe("Model slug; omit for config default."),
       timeoutSeconds: z.number().optional(),
     },
   },

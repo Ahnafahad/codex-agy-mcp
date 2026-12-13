@@ -108,6 +108,7 @@ sign-off). Default: whatever the user's `~/.codex/config.toml` says.
 - An independent second opinion: code review (`codex_review` on
   uncommitted changes, a branch, or a commit), and debugging diagnosis.
 - Image input (`images`: screenshots of UI bugs, diagrams).
+- Image generation: pass `imageGeneration: true`. Headless runs use the lean profile, which turns `image_gen` off; without the flag Codex says the tool is unavailable.
 - Structured extraction (`outputSchema`: a JSON Schema string).
 - Web-grounded research. Search is built in, so ask it to cite sources.
 

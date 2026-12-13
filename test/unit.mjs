@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { recommendModel, recoveryFor, hintFor } from "../lib/recommend.js";
-import { parseEvents } from "../lib/codex.js";
+import { parseEvents, buildExecArgs } from "../lib/codex.js";
 
 const m = (slug, priority, description, efforts = ["low", "medium", "high", "xhigh"]) => ({
   slug, name: slug, priority, description, efforts, defaultEffort: "medium",
@@ -62,4 +62,14 @@ test("parseEvents folds JSONL into a result", () => {
   const failed = parseEvents('{"type":"turn.failed","error":{"message":"{\\"error\\":{\\"message\\":\\"bad model\\"}}"}}');
   assert.equal(failed.status, "ERROR");
   assert.equal(failed.error, "bad model");
+});
+
+test("imageGeneration opts back into the image tool after the profile", () => {
+  const on = buildExecArgs({ model: "m", imageGeneration: true, images: ["a.png"] });
+  const at = on.indexOf("features.image_generation=true");
+  assert.ok(at > 0 && on[at - 1] === "-c");
+  assert.ok(at > on.indexOf("exec"));
+  assert.ok(at < on.indexOf("-i"));
+  assert.equal(on.at(-1), "-");
+  assert.ok(!buildExecArgs({ model: "m" }).includes("features.image_generation=true"));
 });
