@@ -1,7 +1,7 @@
 {
   "name": "codex-mcp",
   "version": "2.0.0",
-  "description": "MCP server that lets Claude delegate tasks to the OpenAI Codex CLI, with a live self-updating model catalog and automatic recovery from stale model names",
+  "description": "Hand work from Claude Code to OpenAI's Codex CLI in one call. Picks the model from live data, learns your habits, and returns 69% less text to Claude.",
   "main": "index.js",
   "type": "module",
   "bin": {

@@ -129,6 +129,22 @@ test("names resolve to live slugs; explicit versions are never swapped", () => {
   assert.equal(familyOf("gemini-4-hydrogen"), "gemini-hydrogen");
 });
 
+test("a free model doesn't break cost ranking", () => {
+  const free = [m("a-free", 0, "2026-01-01", "affordable"), m("a-mid", 5, "2026-02-01", "coding"), m("a-top", 40, "2026-03-01", "flagship")];
+  assert.equal(pick(free, "quick").model, "a-free");
+  assert.ok(pick(free, "build").ranked.every((r) => Number.isFinite(r.score)));
+});
+
+test("log survives hostile names, and a verdict marks only the latest turn", () => {
+  const dir = mkdtempSync(join(tmpdir(), "log2-"));
+  record(dir, { id: "t", task: "build", source: "named", model: "__proto__", status: "ERROR", error: "x" });
+  record(dir, { id: "t", task: "build", source: "auto", model: "a-mid", status: "SUCCESS" });
+  record(dir, { verdictFor: "t", verdict: "bad" });
+  record(dir, { id: "t", task: "build", source: "auto", model: "a-mid", status: "SUCCESS" });
+  assert.deepEqual(history(dir).map((r) => r.verdict), [undefined, "bad", undefined]);
+  assert.match(report(dir, {}), /__proto__: 1 runs/);
+});
+
 test("task guess", () => {
   assert.equal(taskOf("<task>Review the diff for bugs</task>"), "review");
   assert.equal(taskOf("Watch call.mp4 and list requests"), "visual");

@@ -61,14 +61,15 @@ server.registerTool(
     const task = asked ?? taskOf(args.prompt, args);
     const models = await catalog().catch(() => []);
     const named = Boolean(args.model);
-    const auto = route({ models, task, history: history(DATA_DIR), quotaLeft: lowest(await quotaNow()) });
+    const usable = (list) => (args.images?.length ? list.filter((m) => m.inputModalities?.includes("image") ?? true) : list);
+    const auto = route({ models: usable(models), task, history: history(DATA_DIR), quotaLeft: lowest(await quotaNow()) });
     const run = { ...args, prompt: compilePrompt(args.prompt, task, { resume: args.threadId, schema: args.outputSchema }) };
     if (named) run.model = resolveModel(args.model, models);
     // A resumed thread keeps its own model unless the caller changes it.
     else if (ROUTING && !args.threadId) Object.assign(run, { model: auto.model, effort: args.effort ?? auto.effort });
 
     let why = named ? "named" : args.threadId ? "resumed" : run.model ? `auto: ${auto.why}` : "CLI default";
-    const attempt = async (a) => {
+    const attempt = async (a, source = named ? "named" : "auto") => {
       const t0 = Date.now();
       const r = await runCodex(a);
       const facts = r.threadId ? sessionFacts(r.threadId) : null;
@@ -80,7 +81,7 @@ server.registerTool(
       r.tokens = { fresh: (u.input_tokens || 0) - (u.cached_input_tokens || 0), cached: u.cached_input_tokens || 0, out: u.output_tokens || 0 };
       try {
         record(DATA_DIR, {
-          id: r.threadId, task, source: named ? "named" : "auto", model: r.model, effort: r.effort, status: r.status, error: r.error,
+          id: r.threadId, task, source, model: r.model, effort: r.effort, status: r.status, error: r.error,
           durationSeconds: Math.round((Date.now() - t0) / 1000), tokens: r.tokens,
           usage: { input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0, thinking_tokens: u.reasoning_output_tokens || 0, cache_read_tokens: r.tokens.cached, total_tokens: (u.input_tokens || 0) + (u.output_tokens || 0) },
         });
@@ -93,11 +94,11 @@ server.registerTool(
     let result = await attempt(run);
     if (result.status === "ERROR" && args.autoRecover !== false) {
       const live = await catalog({ fresh: true }).catch(() => models);
-      const pick = route({ models: live.filter((m) => m.slug !== run.model), task }).model;
-      const fix = recoveryFor(String(result.error || ""), run, pick);
+      const pick = route({ models: usable(live).filter((m) => m.slug !== run.model), task }).model;
+      const fix = recoveryFor(result, run, pick);
       if (fix) {
         const { reason, ...change } = fix;
-        result = await attempt({ ...run, ...change });
+        result = await attempt({ ...run, ...change }, "auto"); // the substitute was not the user's choice
         why = `recovered: ${reason}`;
       }
     }

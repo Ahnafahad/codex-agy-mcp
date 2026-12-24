@@ -1,26 +1,47 @@
 # codex-mcp
 
-MCP server that lets Claude Code (or any MCP client) delegate tasks to OpenAI's [Codex CLI](https://github.com/openai/codex). It works with ChatGPT-plan logins as well as API keys.
+Lets Claude Code (or any MCP client) hand work to OpenAI's [Codex CLI](https://github.com/openai/codex), a full coding agent. It runs on your existing ChatGPT plan, not a per-token API bill.
 
-Why another Codex MCP? Existing wrappers hardcode model names and force one onto every call. On a ChatGPT-plan login that breaks as soon as OpenAI renames models (`400 … model is not supported when using Codex with a ChatGPT account`). This one hardcodes nothing:
+You say what you want done. The server picks the model and effort, adds the standing rules, runs the job, and returns the answer with a one-line footer.
 
-- **Live model catalog.** Models come from `codex debug models`: OpenAI's own priority order, descriptions, effort levels, context window and modalities.
-- **Self-updating recommendations.** `codex_recommend_model` picks by OpenAI's priority and the model descriptions (workhorse / frontier / fast), so new releases are used automatically.
-- **Automatic error recovery.** A rejected model or effort triggers one retry with a live substitute, reported in `recovered`. Other failures come back with a `hint` (login, usage limit, timeout, skill overload).
-- **Prompting built in.** The server sends OpenAI's Codex prompting rules (XML block contracts, one job per run, contract over effort) as MCP instructions, and `codex_capabilities` has the full guide with templates.
-- **No prompt-length limit.** Prompts go over stdin, not the command line.
-- **Learns from use.** `codex_usage_report` shows per-model success rate, average duration and tokens per call.
+```
+codex_run({ prompt: "Add a dark mode toggle to settings.tsx. Done when npm test passes.", task: "build", workingDirectory: "…" })
+
+→ Added the toggle in settings.tsx and a test. All 41 tests pass.
+
+  [gpt-6.2-sol/medium (auto: build, your pick 27/54) · 78s · 77k in, 584 out, ~$0.04 API-equiv · threadId 01a2…]
+```
+
+## What it does for you
+
+- **Costs Claude far fewer tokens.** No guide to read first, no model lookup, no duplicated answers, no JSON wrapper.
+- **Stays current without updates.** Models come from the installed CLI, prices and release dates from [models.dev](https://models.dev), and prompting advice from OpenAI's own docs. No model name appears in the code, so a new or renamed model needs no release.
+- **Learns how you choose.** It remembers which model you name for which kind of work, and recent picks count most. The habit follows the family: like `sol` today and you get the next `sol` when it ships.
+- **Watches cost.** Cheap models for mechanical work, the flagship for hard problems, and cheaper picks when your plan quota runs low.
+- **Is honest about failures.** Retries are shown in the footer, a killed run is an error, and a job that already did work is never run twice.
+
+## Measured
+
+| | v1 | v2 |
+|---|---|---|
+| Text returned to Claude, 730 real calls to both servers replayed | 2.26M characters | 0.70M (**−69%**) |
+| Same, not counting the answers themselves | 1.77M | 0.21M (**−88%**) |
+| Everything, including the prompts Claude writes | 3.40M | 1.84M (**−46%**) |
+| Live A/B on this server, 3 tasks with hidden checks | 15,735 characters, 3/3 passed | 2,043, 3/3 passed (**−87%**) |
+| Router picks the family the user picked, runs it had not seen | 40% | **72%** |
+
+One person's history, characters rather than tokens. The replay assumes Claude still calls every helper tool as often as before. The A/B is too small to claim better answers, only that shorter prompts did not make them worse.
 
 ## Tools
 
 | Tool | What it does |
 |---|---|
-| `codex_run` | Run a task (`codex exec`). Options: model, effort, sandbox, working directory, resume by `threadId`, images, image generation (`imageGeneration: true`), JSON output schema, timeout. |
-| `codex_review` | Built-in code review of uncommitted changes, a base branch, or a commit. |
-| `codex_list_models` | Live catalog. |
-| `codex_recommend_model` | Model and effort for `balanced`, `frontier`, `fast`. |
-| `codex_usage_report` | Local per-model stats. |
-| `codex_capabilities` | Prompting guide, model roles, cost trade-offs, sandbox modes, plus the live catalog and CLI version. |
+| `codex_run` | Run a job. `task` is `quick`, `build`, `hard`, `review`, `research` or `visual`; it is guessed if you leave it out. |
+| `codex_review` | Built-in code review of uncommitted changes, a branch or a commit. |
+| `codex_list_models` | Live models with price and release date. |
+| `codex_recommend_model` | What the router would pick, and why. |
+| `codex_usage_report` | Success, time, tokens and cost per model, plus learned habits. Pass `threadId` and a `verdict` to teach it. |
+| `codex_capabilities` | Short briefing guide with OpenAI's current advice. |
 
 ## Setup
 
@@ -34,15 +55,34 @@ Why another Codex MCP? Existing wrappers hardcode model names and force one onto
 
 3. Restart Claude Code.
 
-Set `CODEX_PATH` if `codex` isn't on PATH.
+Optional: `npm run learn` teaches the router from your past Claude Code sessions. It reads `~/.claude/projects` on your machine and stores only time, task type, model, effort and status.
+
+## Settings
+
+| Variable | Effect |
+|---|---|
+| `CODEX_MCP_ROUTING=off` | Use your CLI's default model unless one is named. |
+| `DELEGATE_OFFLINE=1` | Never fetch prices or docs. |
+| `CODEX_PATH` | Path to the CLI if it isn't found. |
+| `DELEGATE_DATA_DIR` | Where the log and cache live (default `~/.codex-mcp`). |
+
+## Privacy
+
+The log stays on your machine and holds no prompts or answers. The only outside requests are plain downloads of public pages from models.dev and OpenAI, with nothing about you in them. Set `DELEGATE_OFFLINE=1` to stop those too.
+
+## Good to know
+
+- Costs are API-equivalent, for comparison. Plans meter usage their own way.
+- Headless runs use `~/.codex/lean.config.toml` if it exists, a good place to turn off plugins a one-shot job doesn't need. `CODEX_MCP_PROFILE=none` disables that.
+- With no `sandbox` set, your own Codex config decides what a run may touch.
 
 ## Development
 
 ```bash
-npm test        # offline unit tests (catalog routing, recovery, event parsing)
-npm run smoke   # end-to-end over stdio against your real codex (uses a little quota)
+npm test        # offline
+npm run smoke   # end to end against your real CLI; uses a little quota
 ```
 
-## License
+`lib/router.js`, `lib/live.js`, `lib/usage.js` and `lib/learn.js` are identical in [codex-mcp](https://github.com/Ahnafahad/codex-mcp) and [agy-mcp](https://github.com/Ahnafahad/agy-mcp). Change both.
 
-MIT
+Not affiliated with Anthropic, OpenAI or Google. MIT.

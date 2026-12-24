@@ -9,9 +9,16 @@ import { hintFor, recoveryFor } from "../lib/recover.js";
 
 test("rejected model recovers once; other errors don't", () => {
   const error = "The 'gpt-5.3-codex' model is not supported when using Codex with a ChatGPT account.";
-  assert.equal(recoveryFor(error, { model: "gpt-5.3-codex" }, "gpt-6.2-sol").model, "gpt-6.2-sol");
-  assert.equal(recoveryFor("boom", {}, "gpt-6.2-sol"), null);
-  assert.equal(recoveryFor("You've hit your usage limit", { model: "a" }, "b"), null);
+  assert.equal(recoveryFor({ error }, { model: "gpt-5.3-codex" }, "gpt-6.2-sol").model, "gpt-6.2-sol");
+  assert.equal(recoveryFor({ error: "boom" }, {}, "gpt-6.2-sol"), null);
+  assert.equal(recoveryFor({ error: "You've hit your usage limit" }, { model: "a" }, "b"), null);
+});
+
+test("a run that already did work is never repeated", () => {
+  const r = parseEvents('{"type":"item.completed","item":{"type":"file_change"}}\n{"type":"turn.failed","error":{"message":"model x is not supported"}}');
+  assert.equal(r.worked, true);
+  assert.equal(recoveryFor(r, { model: "x" }, "y"), null);
+  assert.equal(recoveryFor({ error: "operation not supported" }, { model: "x" }, "y"), null);
 });
 
 test("hints", () => {
