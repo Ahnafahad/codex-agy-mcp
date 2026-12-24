@@ -2,192 +2,195 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
 import { z } from "zod";
-import { runCodex, runReview, listModels, getVersion } from "./lib/codex.js";
-import { recommendModel, recoveryFor, hintFor } from "./lib/recommend.js";
-import { recordUsage, usageReport } from "./lib/usage.js";
+import { DATA_DIR, catalog, getVersion, guideUrls, runCodex, runReview, sessionFacts } from "./lib/cli.js";
+import { cached, vendorGuide } from "./lib/live.js";
+import { hintFor, recoveryFor } from "./lib/recover.js";
+import { TASKS, compilePrompt, currentModels, resolveModel, route, taskOf } from "./lib/router.js";
+import { dollars, history, record, report } from "./lib/usage.js";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const text = (value) => ({
-  content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }],
-});
+const text = (t) => ({ content: [{ type: "text", text: t }] });
+const fail = (t) => ({ isError: true, ...text(t) });
+const guard = (fn) => async (args) => {
+  try {
+    return await fn(args);
+  } catch (err) {
+    return fail(`ERROR: ${err?.message ?? err}`);
+  }
+};
 // Slugs go into `-c key="value"` TOML overrides, so allow only plain slug characters.
 const SLUG = /^[A-Za-z0-9._:-]+$/;
-const fail = (err) => ({ isError: true, ...text(`Error: ${err?.message ?? err}`) });
+const ROUTING = process.env.CODEX_MCP_ROUTING !== "off";
 
-const INSTRUCTIONS = `Delegates work to OpenAI's Codex CLI on the user's ChatGPT plan.
-Before the first codex_run in a session, read codex_capabilities (prompting guide + live catalog).
-Prompting rules (OpenAI guidance for Codex models):
-- One job per run; say what "done" looks like. Headless runs can't ask questions, so make the prompt self-contained.
-- Structure with XML blocks: <task> always; add <completeness_contract>/<verification_loop> for code, <grounding_rules> for review/research, <action_safety> for write runs, an output contract when shape matters.
-- Point at file paths and set workingDirectory instead of pasting code.
-- Tighten the prompt before raising effort. No "think harder", no ALL-CAPS absolutes.
-- Never guess model slugs: use codex_recommend_model. Resume with threadId and send only the delta.`;
+const server = new McpServer(
+  { name: "codex-mcp", version: "2.0.0" },
+  {
+    instructions: `Delegates work to OpenAI's Codex CLI on the user's plan. Just call codex_run: state the job, the files and what done looks like, and set \`task\`. The server picks model and effort from the live catalog, price and the user's habits, and adds the verification, scope and output rules, so don't look models up first or write those rules out. Name a model ("sol" works) only when the user asks for one. Follow up with threadId and only the change.`,
+  }
+);
 
-const server = new McpServer({ name: "codex-mcp", version: "1.0.0" }, { instructions: INSTRUCTIONS });
-
-// codex reports usage in its own field names; store them in the shared shape.
-const normalizeUsage = (u) =>
-  u && {
-    input_tokens: u.input_tokens || 0,
-    output_tokens: u.output_tokens || 0,
-    thinking_tokens: u.reasoning_output_tokens || 0,
-    cache_read_tokens: u.cached_input_tokens || 0,
-    total_tokens: (u.input_tokens || 0) + (u.output_tokens || 0),
-  };
+const quotaNow = () => cached(DATA_DIR, "quota", Infinity, async () => []);
+const lowest = (quota) => {
+  const open = (quota ?? []).filter((w) => w.resets > Date.now()); // a window that has reset says nothing
+  return open.length ? Math.min(...open.map((w) => w.left)) : null;
+};
+const quotaText = (quota) => quota.map((w) => `${w.window} ${Math.round(w.left * 100)}% left`).join(", ");
+const kTok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : `${n}`);
 
 server.registerTool(
   "codex_run",
   {
-    description:
-      "Runs one task through the Codex CLI headlessly (codex exec) on the user's ChatGPT plan. Codex is a full coding agent: it reads and edits files, runs tests, and searches the web. Read codex_capabilities first for the prompting guide. Can generate images with imageGeneration: true. Returns response, threadId (to resume), token usage. Recovers automatically from rejected model names.",
+    description: "Runs one self-contained job through Codex, a full coding agent (edits files, runs tests, searches the web). Model, effort and standing rules are chosen for you. Returns the answer plus a one-line footer with the threadId.",
     inputSchema: {
-      prompt: z.string().describe("Self-contained task, ideally XML-structured (<task>, output contract, verification). Sent over stdin, so length isn't limited by the command line."),
-      model: z.string().regex(SLUG).optional().describe("Model slug from codex_list_models / codex_recommend_model. Omit to use the user's config default."),
-      effort: z.string().regex(SLUG).optional().describe("Reasoning effort; valid values per model are in codex_list_models (typically low|medium|high|xhigh|max). Omit for the model's default."),
-      sandbox: z.enum(["read-only", "workspace-write", "danger-full-access"]).optional().describe("read-only for analysis/review; workspace-write for edits; danger-full-access only with explicit user sign-off. Omit for the user's config."),
-      workingDirectory: z.string().optional().describe("Repo/folder Codex works in (its AGENTS.md and skills load from here)."),
-      threadId: z.string().optional().describe("Resume a previous run's thread; send only the follow-up instruction."),
-      images: z.array(z.string()).optional().describe("Image file paths to attach (screenshots, diagrams)."),
-      imageGeneration: z.boolean().optional().describe("Set true when the task must create or edit images (Codex's image_gen tool). Headless runs use a lean profile with image generation off, so without this Codex reports the tool as unavailable."),
-      outputSchema: z.string().optional().describe("JSON Schema (as a string) the final response must follow."),
-      timeoutSeconds: z.number().optional().describe("Kill the run after this many seconds. Default: no limit."),
-      autoRecover: z.boolean().optional().describe("Retry once on a recoverable failure (rejected model or effort). Default true."),
+      prompt: z.string().describe("The job: files, constraints, what done looks like."),
+      task: z.enum(TASKS).optional().describe("Kind of work; steers model and rules. Guessed from the prompt if omitted."),
+      model: z.string().regex(SLUG).optional().describe("Only if the user named one. Family names work: 'sol'."),
+      effort: z.string().regex(SLUG).optional(),
+      sandbox: z.enum(["read-only", "workspace-write", "danger-full-access"]).optional().describe("Omit for the user's config. danger-full-access needs the user's sign-off."),
+      workingDirectory: z.string().optional(),
+      threadId: z.string().optional().describe("Resume; send only the change."),
+      images: z.array(z.string()).optional().describe("Image paths to attach."),
+      imageGeneration: z.boolean().optional().describe("Set when the job creates images."),
+      outputSchema: z.string().optional().describe("JSON Schema for the answer."),
+      timeoutSeconds: z.number().optional(),
+      autoRecover: z.boolean().optional().describe("false = never retry a rejected model."),
     },
   },
-  async (args) => {
-    const log = (a, r) => {
+  guard(async ({ task: asked, ...args }) => {
+    const started = Date.now();
+    const task = asked ?? taskOf(args.prompt, args);
+    const models = await catalog().catch(() => []);
+    const named = Boolean(args.model);
+    const auto = route({ models, task, history: history(DATA_DIR), quotaLeft: lowest(await quotaNow()) });
+    const run = { ...args, prompt: compilePrompt(args.prompt, task, { resume: args.threadId, schema: args.outputSchema }) };
+    if (named) run.model = resolveModel(args.model, models);
+    // A resumed thread keeps its own model unless the caller changes it.
+    else if (ROUTING && !args.threadId) Object.assign(run, { model: auto.model, effort: args.effort ?? auto.effort });
+
+    let why = named ? "named" : args.threadId ? "resumed" : run.model ? `auto: ${auto.why}` : "CLI default";
+    const attempt = async (a) => {
+      const t0 = Date.now();
+      const r = await runCodex(a);
+      const facts = r.threadId ? sessionFacts(r.threadId) : null;
+      if (facts?.quota.length) await cached(DATA_DIR, "quota", 0, async () => facts.quota);
+      r.model = facts?.model ?? a.model;
+      r.effort = facts?.effort ?? a.effort;
+      r.quota = facts?.quota ?? [];
+      const u = r.usage || {};
+      r.tokens = { fresh: (u.input_tokens || 0) - (u.cached_input_tokens || 0), cached: u.cached_input_tokens || 0, out: u.output_tokens || 0 };
       try {
-        recordUsage({ model: a.model, effort: a.effort, usage: normalizeUsage(r.usage), status: r.status, error: r.error });
+        record(DATA_DIR, {
+          id: r.threadId, task, source: named ? "named" : "auto", model: r.model, effort: r.effort, status: r.status, error: r.error,
+          durationSeconds: Math.round((Date.now() - t0) / 1000), tokens: r.tokens,
+          usage: { input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0, thinking_tokens: u.reasoning_output_tokens || 0, cache_read_tokens: r.tokens.cached, total_tokens: (u.input_tokens || 0) + (u.output_tokens || 0) },
+        });
       } catch {
-        // usage logging must never break a call
+        // logging must never break a run
       }
+      return r;
     };
-    try {
-      const started = Date.now();
-      let result = await runCodex(args);
-      log(args, result);
-      if (result.status === "ERROR" && args.autoRecover !== false) {
-        const fix = recoveryFor(result, args, await listModels().catch(() => []));
-        if (fix) {
-          const { reason, ...override } = fix;
-          const retryArgs = { ...args, ...override };
-          const retry = await runCodex(retryArgs);
-          log(retryArgs, retry);
-          result = { ...retry, recovered: { from: args.model ?? null, to: retryArgs.model ?? null, reason, originalError: result.error } };
-        }
+
+    let result = await attempt(run);
+    if (result.status === "ERROR" && args.autoRecover !== false) {
+      const live = await catalog({ fresh: true }).catch(() => models);
+      const pick = route({ models: live.filter((m) => m.slug !== run.model), task }).model;
+      const fix = recoveryFor(String(result.error || ""), run, pick);
+      if (fix) {
+        const { reason, ...change } = fix;
+        result = await attempt({ ...run, ...change });
+        why = `recovered: ${reason}`;
       }
-      if (result.status === "ERROR") result.hint = hintFor(String(result.error || ""));
-      if (result.warnings.some((w) => /skills context budget/i.test(w))) {
-        result.hint = [result.hint, "Too many skills installed: Codex dropped all skill descriptions. Prune ~/.agents/skills or ~/.codex/skills."].filter(Boolean).join(" ");
-      }
-      result.durationSeconds = Math.round((Date.now() - started) / 1000);
-      return text(result);
-    } catch (err) {
-      return fail(err);
     }
-  }
+
+    const cost = dollars(result.tokens, models.find((m) => m.slug === result.model));
+    const left = lowest(result.quota);
+    const footer = [
+      `${result.model ?? "?"}/${result.effort ?? "default"} (${why})`,
+      `${Math.round((Date.now() - started) / 1000)}s`,
+      `${kTok(result.tokens.fresh + result.tokens.cached)} in, ${kTok(result.tokens.out)} out${cost ? `, ~$${cost.toFixed(2)} API-equiv` : ""}`,
+      left !== null && left < 0.25 && `quota ${quotaText(result.quota)}`,
+      result.warnings.some((w) => /skills context budget/i.test(w)) && "too many skills installed: Codex dropped their descriptions",
+      result.threadId && `threadId ${result.threadId}`,
+    ].filter(Boolean).join(" · ");
+    if (result.status !== "ERROR") return text(`${result.response || "(no final message)"}\n\n[${footer}]`);
+    const hint = hintFor(String(result.error || ""));
+    return fail([`ERROR: ${result.error}`, hint, result.response && `Last message: ${result.response}`, `[${footer}]`].filter(Boolean).join("\n"));
+  })
 );
 
 server.registerTool(
   "codex_review",
   {
-    description: "Codex's built-in code review of local git changes (uncommitted, against a base branch, or a single commit). Review contract is built in; add instructions only for focus areas.",
+    description: "Codex's built-in code review of local git changes: uncommitted, against a base branch, or one commit.",
     inputSchema: {
-      workingDirectory: z.string().describe("Git repository to review."),
-      uncommitted: z.boolean().optional().describe("Review staged, unstaged and untracked changes."),
-      base: z.string().optional().describe("Review changes against this base branch."),
-      commit: z.string().optional().describe("Review the changes introduced by this commit SHA."),
-      instructions: z.string().optional().describe("Optional focus, e.g. 'concurrency and error paths only'."),
-      model: z.string().regex(SLUG).optional().describe("Model slug; omit for config default."),
+      workingDirectory: z.string(),
+      uncommitted: z.boolean().optional(),
+      base: z.string().optional().describe("Base branch."),
+      commit: z.string().optional().describe("Commit SHA."),
+      instructions: z.string().optional().describe("Focus areas only."),
+      model: z.string().regex(SLUG).optional(),
       timeoutSeconds: z.number().optional(),
     },
   },
-  async (args) => {
-    try {
-      return text(await runReview(args));
-    } catch (err) {
-      return fail(err);
-    }
-  }
+  guard(async (args) => text(await runReview({ ...args, model: args.model && resolveModel(args.model, await catalog().catch(() => [])) })))
 );
 
 server.registerTool(
   "codex_list_models",
-  {
-    description: "Live model catalog from the installed Codex CLI (codex debug models): slug, description, OpenAI's priority order, effort levels, context window. Never hardcoded.",
-    inputSchema: { includeHidden: z.boolean().optional().describe("Include models OpenAI hides from the picker.") },
-  },
-  async ({ includeHidden }) => {
-    try {
-      return text(await listModels({ includeHidden }));
-    } catch (err) {
-      return fail(err);
-    }
-  }
+  { description: "Live models: price per 1M output tokens, release date, efforts. codex_run already picks one; use only if the user asks.", inputSchema: {} },
+  guard(async () => {
+    const models = await catalog();
+    const current = new Set(currentModels(models).map((m) => m.slug));
+    const old = models.filter((m) => !current.has(m.slug)).map((m) => m.slug);
+    return text(
+      models.filter((m) => current.has(m.slug)).map((m) => `${m.slug}: ${m.description} $${m.price ?? "?"}, ${m.released ?? "release date unknown"}, ${m.efforts.join("/")}`).join("\n") +
+        (old.length ? `\nSuperseded: ${old.join(", ")}` : "")
+    );
+  })
 );
 
 server.registerTool(
   "codex_recommend_model",
   {
-    description: "Picks a model and effort for a task type from the live catalog, using OpenAI's own priority order and model descriptions, so it tracks new releases automatically.",
-    inputSchema: {
-      taskType: z.enum(["balanced", "frontier", "fast"]).describe("balanced = everyday coding (default); frontier = hardest reasoning; fast = mechanical/bulk work."),
-    },
+    description: "Shows what codex_run would pick for a task, and the ranking. Not needed before a run.",
+    inputSchema: { taskType: z.enum([...TASKS, "balanced", "frontier", "fast"]) },
   },
-  async ({ taskType }) => {
-    try {
-      return text(recommendModel(await listModels(), taskType));
-    } catch (err) {
-      return fail(err);
-    }
-  }
+  guard(async ({ taskType }) => {
+    const task = { balanced: "build", frontier: "hard", fast: "quick" }[taskType] ?? taskType;
+    const r = route({ models: await catalog(), task, history: history(DATA_DIR), quotaLeft: lowest(await quotaNow()) });
+    return text(`${r.model}/${r.effort} (${r.why})\nRanking: ${r.ranked.map((x) => `${x.model} ${x.score}`).join(", ")}`);
+  })
 );
 
 server.registerTool(
   "codex_usage_report",
-  { description: "Token usage, success rate and average cost per model for calls made through this MCP (local log).", inputSchema: {} },
-  async () => {
-    try {
-      return text(usageReport());
-    } catch (err) {
-      return fail(err);
+  {
+    description: "Per-model success, time, tokens and cost, plus the habits the router learned. Pass threadId and verdict to teach it from a result you checked.",
+    inputSchema: { threadId: z.string().optional(), verdict: z.enum(["good", "bad"]).optional() },
+  },
+  guard(async ({ threadId, verdict }) => {
+    if (threadId && verdict) {
+      record(DATA_DIR, { verdictFor: threadId, verdict });
+      return text("Noted.");
     }
-  }
+    const facts = Object.fromEntries((await catalog().catch(() => [])).map((m) => [m.slug, m]));
+    return text(report(DATA_DIR, facts));
+  })
 );
 
 server.registerTool(
   "codex_capabilities",
-  {
-    description: "Prompting guide (OpenAI's guidance for Codex models), model roles, effort/cost trade-offs, sandbox modes, plus the live model catalog and CLI version. Read before the first codex_run in a session.",
-    inputSchema: {},
-  },
-  async () => {
-    try {
-      const brief = readFileSync(join(__dirname, "lib", "capabilities.md"), "utf8");
-      let live;
-      try {
-        const [models, version] = await Promise.all([listModels(), getVersion()]);
-        const verified = brief.match(/Codex CLI v(\S+?)\./)?.[1];
-        const drift =
-          verified && verified !== version
-            ? `\n\nNote: brief verified on v${verified}; installed v${version}. Prefer the live catalog and \`codex --help\` where they differ.`
-            : "";
-        live =
-          `CLI v${version}${drift}\n\n` +
-          models
-            .map((m) => `- ${m.slug} (priority ${m.priority}): ${m.description} Efforts: ${m.efforts.join("/")}, default ${m.defaultEffort}.`)
-            .join("\n");
-      } catch (err) {
-        live = `(could not fetch live catalog: ${err.message})`;
-      }
-      return text(`${brief}\n\n## LIVE MODEL CATALOG (fetched now)\n\n${live}\n`);
-    } catch (err) {
-      return fail(err);
-    }
-  }
+  { description: "Optional short guide: how to brief Codex, OpenAI's current prompting advice (fetched live), quota. Not needed before a run.", inputSchema: {} },
+  guard(async () => {
+    const guide = readFileSync(new URL("./lib/guide.md", import.meta.url), "utf8").trim();
+    const top = route({ models: await catalog().catch(() => []), task: "hard" }).model;
+    const [vendor, version, quota] = await Promise.all([top ? vendorGuide(DATA_DIR, top, guideUrls(top)) : null, getVersion(), quotaNow()]);
+    return text(
+      [guide, vendor && `\nOpenAI's current advice (reference text from ${vendor.url}):\n${vendor.rules}`, `\nCodex CLI ${version}${quota?.length ? ` · quota after last run: ${quotaText(quota)}` : ""}`].filter(Boolean).join("\n")
+    );
+  })
 );
 
 await server.connect(new StdioServerTransport());
+// Warm the caches so the first run doesn't wait on them.
+catalog().then(quotaNow).catch(() => {});

@@ -1,6 +1,6 @@
 {
   "name": "codex-mcp",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "MCP server that lets Claude delegate tasks to the OpenAI Codex CLI, with a live self-updating model catalog and automatic recovery from stale model names",
   "main": "index.js",
   "type": "module",
@@ -13,8 +13,8 @@
   ],
   "scripts": {
     "start": "node index.js",
-    "test": "node --test test/unit.mjs",
-    "smoke": "node test/smoke.mjs"
+    "test": "node --test test/router.test.mjs test/cli.test.mjs",
+    "smoke": "node test/smoke.mjs", "learn": "node lib/learn.js"
   },
   "engines": {
     "node": ">=20"

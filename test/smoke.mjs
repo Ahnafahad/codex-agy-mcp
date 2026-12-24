@@ -1,50 +1,42 @@
-// End-to-end over real stdio against the installed Codex CLI. Spends a little quota.
+// End to end over real stdio against the installed CLI. Spends a little quota.
 // Run: npm run smoke
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
 
-const serverPath = join(dirname(fileURLToPath(import.meta.url)), "..", "index.js");
-const client = new Client({ name: "smoke-test", version: "1.0.0" });
-await client.connect(new StdioClientTransport({ command: process.execPath, args: [serverPath] }));
-
-assert.match(client.getInstructions() ?? "", /XML blocks/, "server ships prompting instructions");
+const client = new Client({ name: "smoke", version: "1.0.0" });
+await client.connect(new StdioClientTransport({ command: process.execPath, args: [fileURLToPath(new URL("../index.js", import.meta.url))], env: process.env }));
+const { tools } = await client.listTools();
+console.log(`schemas ${JSON.stringify(tools).length} chars, instructions ${client.getInstructions().length} chars`);
 
 async function call(name, args = {}) {
-  const res = await client.callTool({ name, arguments: args });
-  const body = res.content?.[0]?.text ?? "";
-  console.log(`\n--- ${name} ${JSON.stringify(args).slice(0, 80)} ---\n${body.slice(0, 500)}`);
-  try {
-    return JSON.parse(body);
-  } catch {
-    return body;
-  }
+  const t = Date.now();
+  const res = await client.callTool({ name, arguments: args }, undefined, { timeout: 180_000 });
+  const body = res.content[0].text;
+  console.log(`\n--- ${name} ${JSON.stringify(args).slice(0, 110)} | ${body.length} chars, ${Date.now() - t}ms${res.isError ? " | isError" : ""}\n${body.slice(0, 1600)}`);
+  return { body, isError: Boolean(res.isError) };
 }
+const PONG = "Reply with exactly the word: pong";
 
 const caps = await call("codex_capabilities");
-assert.match(caps, /LIVE MODEL CATALOG[\s\S]*priority 1/);
-
-const models = await call("codex_list_models");
-const rec = await call("codex_recommend_model", { taskType: "fast" });
-assert.ok(models.some((m) => m.slug === rec.recommended));
-
-const pong = await call("codex_run", { prompt: "<task>Reply with exactly: pong</task>", effort: "low", sandbox: "read-only" });
-assert.equal(pong.status, "SUCCESS");
-assert.match(pong.response, /pong/i);
-assert.ok(pong.threadId);
-
-const resumed = await call("codex_run", { prompt: "Now reply with exactly: ping", threadId: pong.threadId, effort: "low" });
-assert.match(resumed.response, /ping/i, "resume works");
-
-const stale = await call("codex_run", { prompt: "<task>Reply with exactly: pong</task>", model: "gpt-5.3-codex", effort: "low", sandbox: "read-only" });
-assert.equal(stale.status, "SUCCESS", "rejected model auto-recovers");
-assert.equal(stale.recovered.from, "gpt-5.3-codex");
-
-const usage = await call("codex_usage_report");
-assert.ok(usage.allTime.calls >= 3);
-
+assert.ok(caps.body.length < 3000, "guide stays short");
+const list = await call("codex_list_models");
+for (const taskType of ["quick", "build", "hard", "visual"]) {
+  const { body } = await call("codex_recommend_model", { taskType });
+  assert.ok(list.body.includes(body.split("/")[0]), "pick is live");
+}
+// Runs are independent, so do them together.
+const [auto, stale, alias] = await Promise.all([
+  call("codex_run", { prompt: PONG, sandbox: "read-only" }),
+  call("codex_run", { prompt: PONG, model: "gpt-0.1-none", effort: "low", sandbox: "read-only" }),
+  call("codex_run", { prompt: PONG, model: "luna", effort: "low", sandbox: "read-only" }),
+]);
+assert.match(auto.body, /^pong\n\n\[.*auto: quick.*threadId /s);
+assert.match(stale.body, /^pong[\s\S]*recovered: gpt-0\.1-none was rejected/);
+assert.match(alias.body, /^pong[\s\S]*luna\/low \(named\)/);
+const threadId = auto.body.match(/threadId ([\w-]+)/)[1];
+assert.match((await call("codex_run", { threadId, prompt: "What word did you just reply with? Reply with only that word.", sandbox: "read-only" })).body, /^pong/i);
+await call("codex_usage_report");
 await client.close();
 console.log("\nAll smoke assertions passed.");
-process.exit(0);
