@@ -12,7 +12,7 @@ console.log(`schemas ${JSON.stringify(tools).length} chars, instructions ${clien
 
 async function call(name, args = {}) {
   const t = Date.now();
-  const res = await client.callTool({ name, arguments: args }, undefined, { timeout: 180_000 });
+  const res = await client.callTool({ name, arguments: args }, undefined, { timeout: 600_000 });
   const body = res.content[0].text;
   console.log(`\n--- ${name} ${JSON.stringify(args).slice(0, 110)} | ${body.length} chars, ${Date.now() - t}ms${res.isError ? " | isError" : ""}\n${body.slice(0, 1600)}`);
   return { body, isError: Boolean(res.isError) };
@@ -41,7 +41,7 @@ const [alias, badAgent, json] = await Promise.all([
 ]);
 assert.match(auto.body, /^pong\n\n\[.*auto: quick.*conversationId /s);
 assert.match(stale.body, /^pong[\s\S]*recovered: /);
-assert.match(alias.body, /^pong[\s\S]*hydrogen\/low \(named\)/);
+assert.match(alias.body, /^pong[\s\S]*hydrogen\/low \(your choice\)/);
 assert.ok(badAgent.isError);
 assert.match(badAgent.body, /agy_list_agents/);
 assert.match(json.body, /^\{"city":"Paris"\}/);

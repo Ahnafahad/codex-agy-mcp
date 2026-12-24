@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node index.js",
-    "test": "node --test test/router.test.mjs test/cli.test.mjs",
+    "test": "node --test test/router.test.mjs test/cli.test.mjs test/start.test.mjs",
     "smoke": "node test/smoke.mjs", "learn": "node lib/learn.js"
   },
   "license": "MIT",

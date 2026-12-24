@@ -16,7 +16,7 @@ agy_run({ prompt: "Add a dark mode toggle to settings.tsx. Done when npm test pa
 
 - **Costs Claude far fewer tokens.** No guide to read first, no model lookup, no duplicated answers, no JSON wrapper.
 - **Stays current without updates.** Models come from the installed CLI, prices and release dates from [models.dev](https://models.dev), and prompting advice from Google's own docs. No model name appears in the code, so a new or renamed model needs no release.
-- **Learns how you choose.** It remembers which model you name for which kind of work, and recent picks count most. The habit follows the family: like `helium` today and you get the next `helium` when it ships.
+- **Claude picks the model, unless you name one.** The live models and prices are in the tool description, so Claude can choose without a lookup, or leave it to the server. A model you name always wins, and only those picks are learned. The habit follows the family: ask for `sol` today and you get the next `sol` when it ships. A habit never pulls real work down to the cheapest model.
 - **Watches cost.** Cheap models for mechanical work, the flagship for hard problems, and cheaper picks when your plan quota runs low.
 - **Is honest about failures.** Retries are shown in the footer, a killed run is an error, and a job that already did work is never run twice.
 
@@ -28,9 +28,9 @@ agy_run({ prompt: "Add a dark mode toggle to settings.tsx. Done when npm test pa
 | Same, not counting the answers themselves | 1.77M | 0.21M (**−88%**) |
 | Everything, including the prompts Claude writes | 3.40M | 1.84M (**−46%**) |
 | Live A/B on this server, 3 tasks with hidden checks | 31,193 characters, 3/3 passed | 3,025, 3/3 passed (**−90%**) |
-| Router picks the model family the user picked, 240 past Gemini runs | 75% with learning off | **94% with learning on** |
+| Quality: 5 harder jobs, 33 hidden checks (parser, async pool, bug hunt, messy ledger, web page) | 32/33 | 33/33 |
 
-One person's history, counted in characters rather than tokens. The replay covers the 528 of 709 calls that returned a result; the last text row adds the prompts and the other 181, which were denied or moved to the background. It assumes Claude still calls every helper tool as often as before. The router was replayed in time order, seeing only earlier runs, and its habit settings were tuned on the first half (second half alone: 72% Codex, 96% Gemini). The A/B is too small to claim better answers, only that shorter prompts did not make them worse.
+One person's history, counted in characters rather than tokens. The replay covers the 528 of 709 calls that returned a result; the last text row adds the prompts and the other 181, which were denied or moved to the background. It assumes Claude still calls every helper tool as often as before. Each quality job ran once per version, so read those scores as "no loss found", not "better".
 
 ## Tools
 

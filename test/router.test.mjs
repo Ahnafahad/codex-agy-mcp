@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TASKS, clampEffort, compilePrompt, currentModels, familyOf, resolveModel, route, taskOf } from "../lib/router.js";
+import { TASKS, clampEffort, compilePrompt, currentModels, familyOf, menu, resolveModel, route, taskOf } from "../lib/router.js";
 import { cached, extractRules, markSeen } from "../lib/live.js";
 import { dollars, history, record, report } from "../lib/usage.js";
 
@@ -25,7 +25,7 @@ const gemini = [
   m("gemini-4-hydrogen", 7.5, "2026-11-12", "Google's Gemini 4 model for everyday coding and agentic workflows"),
 ];
 const pick = (models, task, history = [], quotaLeft = null) => route({ models, task, history, quotaLeft });
-const habit = (n, model, task, timestamp, extra = {}) => Array.from({ length: n }, () => ({ model, task, timestamp, source: "named", status: "SUCCESS", effort: "high", ...extra }));
+const habit = (n, model, task, timestamp, extra = {}) => Array.from({ length: n }, () => ({ model, task, timestamp, source: "user", status: "SUCCESS", effort: "high", ...extra }));
 
 test("today's Codex catalog: cheap for quick, workhorse for build, flagship for hard", () => {
   assert.equal(pick(codex, "quick").model, "gpt-6-luna");
@@ -137,7 +137,7 @@ test("a free model doesn't break cost ranking", () => {
 
 test("log survives hostile names, and a verdict marks only the latest turn", () => {
   const dir = mkdtempSync(join(tmpdir(), "log2-"));
-  record(dir, { id: "t", task: "build", source: "named", model: "__proto__", status: "ERROR", error: "x" });
+  record(dir, { id: "t", task: "build", source: "user", model: "__proto__", status: "ERROR", error: "x" });
   record(dir, { id: "t", task: "build", source: "auto", model: "a-mid", status: "SUCCESS" });
   record(dir, { verdictFor: "t", verdict: "bad" });
   record(dir, { id: "t", task: "build", source: "auto", model: "a-mid", status: "SUCCESS" });
@@ -150,6 +150,20 @@ test("effort clamps to what the model supports", () => {
   assert.equal(clampEffort("max", ["low", "xhigh"]), "xhigh");
   assert.equal(clampEffort("high", ["low", "medium", "max"]), "medium");
   assert.equal(clampEffort("low", []), undefined);
+});
+
+test("Claude's own choices don't become the user's habit, and habits respect the quality floor", () => {
+  const mine = habit(20, "gpt-6.3-astra", "build", "2026-12-20T00:00:00Z", { source: "claude" });
+  assert.equal(pick(codex, "build", mine).model, "gpt-6.2-sol");
+  const cheap = habit(20, "gpt-6-luna", "visual", "2026-12-20T00:00:00Z");
+  assert.notEqual(pick(codex, "visual", cheap).model, "gpt-6-luna");
+  const quick = pick(codex, "quick", cheap.map((h) => ({ ...h, task: "quick", effort: "high" })));
+  assert.deepEqual([quick.model, quick.effort], ["gpt-6-luna", "low"]);
+});
+
+test("menu lists current models with prices", () => {
+  assert.match(menu(codex), /^gpt-6\.3-astra \$40: Our most capable.* \| .*gpt-6-luna \$0\.5/);
+  assert.doesNotMatch(menu(codex), /6\.1-sol/);
 });
 
 test("task guess", () => {
@@ -197,7 +211,7 @@ test("log: verdicts attach, cost is computed, report is readable", () => {
   const tokens = { fresh: 1e6, cached: 1e6, out: 1e5 };
   assert.ok(Math.abs(dollars(tokens, fact) - 3.1) < 1e-9);
   assert.equal(dollars(tokens, {}), null);
-  record(dir, { id: "t1", task: "build", source: "named", model: "gpt-6.2-sol", status: "SUCCESS", tokens, usage: { total_tokens: 5 } });
+  record(dir, { id: "t1", task: "build", source: "user", model: "gpt-6.2-sol", status: "SUCCESS", tokens, usage: { total_tokens: 5 } });
   record(dir, { verdictFor: "t1", verdict: "bad" });
   appendFileSync(join(dir, "learned.jsonl"), '{"task":"build","model":"x"}\nnot json\n');
   assert.equal(history(dir).length, 1, "rows without a time are ignored");
