@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TASKS, compilePrompt, currentModels, familyOf, resolveModel, route, taskOf } from "../lib/router.js";
+import { TASKS, clampEffort, compilePrompt, currentModels, familyOf, resolveModel, route, taskOf } from "../lib/router.js";
 import { cached, extractRules, markSeen } from "../lib/live.js";
 import { dollars, history, record, report } from "../lib/usage.js";
 
@@ -143,6 +143,13 @@ test("log survives hostile names, and a verdict marks only the latest turn", () 
   record(dir, { id: "t", task: "build", source: "auto", model: "a-mid", status: "SUCCESS" });
   assert.deepEqual(history(dir).map((r) => r.verdict), [undefined, "bad", undefined]);
   assert.match(report(dir, {}), /__proto__: 1 runs/);
+});
+
+test("effort clamps to what the model supports", () => {
+  assert.equal(clampEffort("low", ["high", "xhigh"]), "high");
+  assert.equal(clampEffort("max", ["low", "xhigh"]), "xhigh");
+  assert.equal(clampEffort("high", ["low", "medium", "max"]), "medium");
+  assert.equal(clampEffort("low", []), undefined);
 });
 
 test("task guess", () => {

@@ -6,7 +6,7 @@ import { z } from "zod";
 import { DATA_DIR, catalog, getVersion, guideUrls, listAgents, quota, runAgy, splitModel } from "./lib/cli.js";
 import { cached, vendorGuide } from "./lib/live.js";
 import { hintFor, recoveryFor } from "./lib/recover.js";
-import { TASKS, compilePrompt, currentModels, resolveModel, route, taskOf } from "./lib/router.js";
+import { TASKS, clampEffort, compilePrompt, currentModels, resolveModel, route, taskOf } from "./lib/router.js";
 import { dollars, history, record, report } from "./lib/usage.js";
 
 const text = (t) => ({ content: [{ type: "text", text: t }] });
@@ -27,7 +27,7 @@ const server = new McpServer(
   }
 );
 
-const quotaNow = () => cached(DATA_DIR, "quota", 10 * 60e3, quota);
+const quotaNow = () => cached(DATA_DIR, "quota", 60e3, quota);
 const lowest = (q) => {
   const open = (q ?? []).filter((w) => w.resets > Date.now());
   return open.length ? Math.min(...open.map((w) => w.left)) : null;
@@ -71,6 +71,10 @@ server.registerTool(
       run.model = resolveModel(base.model, models);
       run.effort = args.effort ?? base.effort ?? (run.model === auto.model ? auto.effort : undefined);
     } else if (ROUTING && !resume) Object.assign(run, { model: auto.model, effort: args.effort ?? auto.effort });
+
+    // A model with tiers rejects any other effort, so use its nearest one.
+    const tiers = models.find((m) => m.slug === run.model)?.efforts;
+    if (run.effort && tiers?.length) run.effort = clampEffort(run.effort, tiers) ?? run.effort;
 
     let why = named ? "named" : resume ? "resumed" : run.model ? `auto: ${auto.why}` : "CLI default";
     const attempt = async (a, source = named ? "named" : "auto") => {
