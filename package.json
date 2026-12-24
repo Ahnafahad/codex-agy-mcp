@@ -1,7 +1,7 @@
 {
   "name": "agy-mcp",
   "version": "2.0.0",
-  "description": "MCP server that lets Claude delegate tasks to Google's Antigravity CLI (agy) on your Google AI subscription quota, with a live self-updating model catalog, CLI-drift detection and automatic error recovery",
+  "description": "Hand work from Claude Code to Gemini through Google's Antigravity CLI in one call. Picks the model from live data, learns your habits, and returns 69% less text to Claude.",
   "main": "index.js",
   "type": "module",
   "bin": {

@@ -73,7 +73,7 @@ server.registerTool(
     } else if (ROUTING && !resume) Object.assign(run, { model: auto.model, effort: args.effort ?? auto.effort });
 
     let why = named ? "named" : resume ? "resumed" : run.model ? `auto: ${auto.why}` : "CLI default";
-    const attempt = async (a) => {
+    const attempt = async (a, source = named ? "named" : "auto") => {
       const r = await runAgy(a, models.find((m) => m.slug === a.model)?.efforts);
       const u = r.usage || {};
       r.model = a.model;
@@ -81,7 +81,7 @@ server.registerTool(
       r.tokens = { fresh: u.input_tokens || 0, cached: u.cache_read_tokens || 0, out: u.output_tokens || 0 };
       try {
         record(DATA_DIR, {
-          id: r.conversation_id, task, source: named ? "named" : "auto", model: a.model, effort: a.effort, agent: a.agent,
+          id: r.conversation_id, task, source, model: a.model, effort: a.effort, agent: a.agent,
           status: r.status, error: r.error, durationSeconds: r.duration_seconds, tokens: r.tokens, usage: r.usage,
         });
       } catch {
@@ -101,7 +101,8 @@ server.registerTool(
         result = await attempt(
           fix.resume
             ? { ...run, prompt: "Continue from where you stopped and finish the task.", conversationId: first.conversation_id, continueConversation: undefined }
-            : { ...run, model: fix.model, effort: pick.effort }
+            : { ...run, model: fix.model, effort: pick.effort },
+          "auto" // a substitute or continuation is not the user's choice
         );
         // The resumed turn only holds the rest of the answer.
         if (fix.resume && first.response && !args.jsonSchema) result.response = `${first.response}\n${result.response ?? ""}`;

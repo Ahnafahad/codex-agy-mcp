@@ -1,31 +1,52 @@
 # agy-mcp
 
-MCP server that lets Claude Code (or any MCP client) delegate tasks to Google's [Antigravity CLI](https://antigravity.google/docs/cli/) (`agy`). Calls draw on your **Google AI subscription quota** (Free/Pro/Ultra) instead of per-token API billing.
+Lets Claude Code (or any MCP client) hand work to Google's [Antigravity CLI](https://antigravity.google/docs/cli/). Gemini can watch video, listen to audio, read very long documents and make images. It runs on your existing Google AI plan, not a per-token API bill.
 
-Install it once and it keeps itself current:
+You say what you want done. The server picks the model and effort, adds the standing rules, runs the job, and returns the answer with a one-line footer.
 
-- **Live model catalog.** Models come from `agy models` on every call, and `agy_recommend_model` picks by family, version and tier. When Google ships a new Gemini, it's used automatically.
-- **Live CLI options.** Effort levels are read from the installed CLI's `--help`, so new levels (`xhigh`, `max`, …) appear without an update.
-- **Drift detection.** The knowledge brief records the CLI version it was verified against. When `agy` updates, `agy_capabilities` appends the relevant entries from `agy changelog`, so the client knows what changed.
-- **Automatic error recovery.** A retired model slug, a slug that conflicts with `--effort`, or exhausted quota triggers one retry with a live substitute. The result says what was swapped (`recovered`). Unrecoverable errors come back with a `hint`.
-- **Prompting built in.** The server sends Google's Gemini prompting rules as MCP instructions, and `agy_capabilities` has the full guide.
-- **Learns from use.** `agy_usage_report` shows per-model success rate, average duration and tokens per call, logged locally.
+```
+agy_run({ prompt: "Add a dark mode toggle to settings.tsx. Done when npm test passes.", task: "build", workingDirectory: "…" })
+
+→ Added the toggle in settings.tsx and a test. All 41 tests pass.
+
+  [gemini-helium/medium (auto: build) · 59s · 134k in, 1k out, ~$0.07 API-equiv · conversationId 2cfe…]
+```
+
+## What it does for you
+
+- **Costs Claude far fewer tokens.** No guide to read first, no model lookup, no duplicated answers, no JSON wrapper.
+- **Stays current without updates.** Models come from the installed CLI, prices and release dates from [models.dev](https://models.dev), and prompting advice from Google's own docs. No model name appears in the code, so a new or renamed model needs no release.
+- **Learns how you choose.** It remembers which model you name for which kind of work, and recent picks count most. The habit follows the family: like `helium` today and you get the next `helium` when it ships.
+- **Watches cost.** Cheap models for mechanical work, the flagship for hard problems, and cheaper picks when your plan quota runs low.
+- **Is honest about failures.** Retries are shown in the footer, a killed run is an error, and a job that already did work is never run twice.
+
+## Measured
+
+| | v1 | v2 |
+|---|---|---|
+| Text returned to Claude, 730 real calls to both servers replayed | 2.26M characters | 0.70M (**−69%**) |
+| Same, not counting the answers themselves | 1.77M | 0.21M (**−88%**) |
+| Everything, including the prompts Claude writes | 3.40M | 1.84M (**−46%**) |
+| Live A/B on this server, 3 tasks with hidden checks | 31,193 characters, 3/3 passed | 3,025, 3/3 passed (**−90%**) |
+| Router picks the family the user picked, runs it had not seen | no pick at all | **96%** |
+
+One person's history, characters rather than tokens. The replay assumes Claude still calls every helper tool as often as before. The A/B is too small to claim better answers, only that shorter prompts did not make them worse.
 
 ## Tools
 
 | Tool | What it does |
 |---|---|
-| `agy_run` | Run a task headlessly. Options: model, effort, agent, JSON schema, working directory (loads that project's `.agents/` skills), `plan`/`accept-edits` mode, sandbox, extra dirs, resume. |
-| `agy_list_models` | Live model catalog. |
-| `agy_recommend_model` | Best current slug for `bulk-cheap`, `balanced`, `hard-reasoning`, `multimodal`, `third-party`. |
+| `agy_run` | Run a job. `task` is `quick`, `build`, `hard`, `review`, `research` or `visual`; it is guessed if you leave it out. |
+| `agy_check_quota` | Percent left and reset time for your plan. Costs no tokens. |
 | `agy_list_agents` | Your custom agents. |
-| `agy_check_quota` | Live plan/quota (remaining % and reset time per model) via agy's local RPC. No token cost. Needs a running `agy` process. |
-| `agy_usage_report` | Local per-model stats for calls made through this server. |
-| `agy_capabilities` | Prompting guide, quota mechanics, live catalog, and CLI changes since the brief was verified. |
+| `agy_list_models` | Live models with price and release date. |
+| `agy_recommend_model` | What the router would pick, and why. |
+| `agy_usage_report` | Success, time, tokens and cost per model, plus learned habits. Pass `conversationId` and a `verdict` to teach it. |
+| `agy_capabilities` | Short briefing guide with Google's current advice. |
 
 ## Setup
 
-1. Install the Antigravity CLI and sign in once interactively (run `agy`).
+1. Install the Antigravity CLI and sign in once (run `agy`).
 2. Install this server:
 
    ```bash
@@ -35,24 +56,34 @@ Install it once and it keeps itself current:
 
 3. Restart Claude Code.
 
-If `agy` isn't on PATH or at its default install location, set `AGY_PATH`.
+Optional: `npm run learn` teaches the router from your past Claude Code sessions. It reads `~/.claude/projects` on your machine and stores only time, task type, model, effort and status.
 
-## Safety
+## Settings
 
-`agy_run` never auto-approves tools on its own. `dangerouslySkipPermissions` approves everything, including shell commands, so only set it with the user's explicit sign-off. `mode: "plan"` and `sandbox: true` are the safer options.
+| Variable | Effect |
+|---|---|
+| `AGY_MCP_ROUTING=off` | Use your CLI's default model unless one is named. |
+| `DELEGATE_OFFLINE=1` | Never fetch prices or docs. |
+| `AGY_PATH` | Path to the CLI if it isn't found. |
+| `DELEGATE_DATA_DIR` | Where the log and cache live (default `~/.agy-mcp`). |
+
+## Privacy
+
+The log stays on your machine and holds no prompts or answers. The only outside requests are plain downloads of public pages from models.dev and Google, with nothing about you in them. Set `DELEGATE_OFFLINE=1` to stop those too.
+
+## Good to know
+
+- `agy_run` never approves tools by itself. Use `mode: "accept-edits"` for file edits. `dangerouslySkipPermissions` approves everything, so set it only with the user's sign-off.
+- Costs are API-equivalent, for comparison. Plans meter usage their own way.
+- If a run is cut off or the stream drops, it is continued once in the same conversation, and the footer says so.
 
 ## Development
 
 ```bash
-npm test        # offline unit tests (routing, recovery, hints)
-npm run smoke   # end-to-end over stdio against your real agy (uses a little quota)
+npm test        # offline
+npm run smoke   # end to end against your real CLI; uses a little quota
 ```
 
-## Known limits
+`lib/router.js`, `lib/live.js`, `lib/usage.js` and `lib/learn.js` are identical in [codex-mcp](https://github.com/Ahnafahad/codex-mcp) and [agy-mcp](https://github.com/Ahnafahad/agy-mcp). Change both.
 
-- `agy_check_quota` only works while an `agy` process is alive.
-- Prompts are passed on the command line, so on Windows keep very large inputs in files and reference their paths.
-
-## License
-
-MIT
+Not affiliated with Anthropic, OpenAI or Google. MIT.
