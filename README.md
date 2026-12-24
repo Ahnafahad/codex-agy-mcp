@@ -29,7 +29,7 @@ Install it once and it keeps itself current:
 2. Install this server:
 
    ```bash
-   git clone <this repo> agy-mcp && cd agy-mcp && npm install
+   git clone https://github.com/Ahnafahad/agy-mcp.git && cd agy-mcp && npm install
    claude mcp add agy-mcp -s user -- node /absolute/path/to/agy-mcp/index.js
    ```
 

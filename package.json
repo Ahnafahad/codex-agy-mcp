@@ -31,5 +31,13 @@
     "gemini",
     "claude",
     "model-context-protocol"
-  ]
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ahnafahad/agy-mcp.git"
+  },
+  "homepage": "https://github.com/Ahnafahad/agy-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/Ahnafahad/agy-mcp/issues"
+  }
 }
