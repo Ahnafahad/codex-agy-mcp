@@ -6,7 +6,7 @@ import { z } from "zod";
 import { DATA_DIR, catalog, getVersion, guideUrls, runCodex, runReview, sessionFacts } from "./lib/cli.js";
 import { cached, vendorGuide } from "./lib/live.js";
 import { hintFor, recoveryFor } from "./lib/recover.js";
-import { TASKS, compilePrompt, currentModels, resolveModel, route, taskOf } from "./lib/router.js";
+import { TASKS, compilePrompt, currentModels, menu, resolveModel, route, taskOf } from "./lib/router.js";
 import { dollars, history, record, report } from "./lib/usage.js";
 
 const text = (t) => ({ content: [{ type: "text", text: t }] });
@@ -22,10 +22,13 @@ const guard = (fn) => async (args) => {
 const SLUG = /^[A-Za-z0-9._:-]+$/;
 const ROUTING = process.env.CODEX_MCP_ROUTING !== "off";
 
+// Read once at startup from the cache; never holds the server up for long.
+const MENU = menu(await Promise.race([catalog().catch(() => []), new Promise((r) => setTimeout(r, 8000, []))])) || "(catalog unavailable)";
+
 const server = new McpServer(
   { name: "codex-mcp", version: "2.0.0" },
   {
-    instructions: `Delegates work to OpenAI's Codex CLI on the user's plan. Just call codex_run: state the job, the files and what done looks like, and set \`task\`. The server picks model and effort from the live catalog, price and the user's habits, and adds the verification, scope and output rules, so don't look models up first or write those rules out. Name a model ("sol" works) only when the user asks for one. Follow up with threadId and only the change.`,
+    instructions: `Delegates work to OpenAI's Codex CLI on the user's plan. Just call codex_run: state the job, the files and what done looks like, and set \`task\`. The server picks model and effort from the live catalog, price and the user's habits, and adds the verification, scope and output rules, so skip lookups and don't write those rules out. You may choose the model yourself: the live menu with prices is in the \`model\` field. If the user names a model, pass it with userAsked: true. Follow up with threadId and only the change.`,
   }
 );
 
@@ -44,32 +47,34 @@ server.registerTool(
     inputSchema: {
       prompt: z.string().describe("The job: files, constraints, what done looks like."),
       task: z.enum(TASKS).optional().describe("Kind of work; steers model and rules. Guessed from the prompt if omitted."),
-      model: z.string().regex(SLUG).optional().describe("Only if the user named one. Family names work: 'sol'."),
+      model: z.string().regex(SLUG).optional().describe(`Your choice, or omit to let the server pick. Family names work ('sol'). Live now, $ per 1M output tokens: ${MENU}`),
+      userAsked: z.boolean().optional().describe("true when the user named this model; the server learns it as their preference."),
       effort: z.string().regex(SLUG).optional(),
       sandbox: z.enum(["read-only", "workspace-write", "danger-full-access"]).optional().describe("Omit for the user's config. danger-full-access needs the user's sign-off."),
       workingDirectory: z.string().optional(),
       threadId: z.string().optional().describe("Resume; send only the change."),
       images: z.array(z.string()).optional().describe("Image paths to attach."),
-      imageGeneration: z.boolean().optional().describe("Set when the job creates images."),
+      imageGeneration: z.boolean().optional().describe("Turns the image tool on; also set automatically when the prompt asks for an image."),
       outputSchema: z.string().optional().describe("JSON Schema for the answer."),
       timeoutSeconds: z.number().optional(),
       autoRecover: z.boolean().optional().describe("false = never retry a rejected model."),
     },
   },
-  guard(async ({ task: asked, ...args }) => {
+  guard(async ({ task: asked, userAsked, ...args }) => {
     const started = Date.now();
     const task = asked ?? taskOf(args.prompt, args);
     const models = await catalog().catch(() => []);
     const named = Boolean(args.model);
     const usable = (list) => (args.images?.length ? list.filter((m) => m.inputModalities?.includes("image") ?? true) : list);
     const auto = route({ models: usable(models), task, history: history(DATA_DIR), quotaLeft: lowest(await quotaNow()) });
-    const run = { ...args, prompt: compilePrompt(args.prompt, task, { resume: args.threadId, schema: args.outputSchema }) };
+    const makesImage = /\b(create|generate|draw|make|design|edit|paint)\b[^.\n]{0,60}\b(image|illustration|picture|photo|poster|icon|logo)s?\b/i;
+    const run = { ...args, imageGeneration: args.imageGeneration ?? makesImage.test(args.prompt), prompt: compilePrompt(args.prompt, task, { resume: args.threadId, schema: args.outputSchema }) };
     if (named) run.model = resolveModel(args.model, models);
     // A resumed thread keeps its own model unless the caller changes it.
     else if (ROUTING && !args.threadId) Object.assign(run, { model: auto.model, effort: args.effort ?? auto.effort });
 
-    let why = named ? "named" : args.threadId ? "resumed" : run.model ? `auto: ${auto.why}` : "CLI default";
-    const attempt = async (a, source = named ? "named" : "auto") => {
+    let why = named ? (userAsked ? "user's choice" : "your choice") : args.threadId ? "resumed" : run.model ? `auto: ${auto.why}` : "CLI default";
+    const attempt = async (a, source = !named ? "auto" : userAsked ? "user" : "claude") => {
       const t0 = Date.now();
       const r = await runCodex(a);
       const facts = r.threadId ? sessionFacts(r.threadId) : null;
@@ -138,7 +143,7 @@ server.registerTool(
 
 server.registerTool(
   "codex_list_models",
-  { description: "Live models: price per 1M output tokens, release date, efforts. codex_run already picks one; use only if the user asks.", inputSchema: {} },
+  { description: "Live models: price per 1M output tokens, release date, efforts. codex_run's model field already lists the current ones.", inputSchema: {} },
   guard(async () => {
     const models = await catalog();
     const current = new Set(currentModels(models).map((m) => m.slug));

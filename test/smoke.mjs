@@ -12,7 +12,7 @@ console.log(`schemas ${JSON.stringify(tools).length} chars, instructions ${clien
 
 async function call(name, args = {}) {
   const t = Date.now();
-  const res = await client.callTool({ name, arguments: args }, undefined, { timeout: 180_000 });
+  const res = await client.callTool({ name, arguments: args }, undefined, { timeout: 600_000 });
   const body = res.content[0].text;
   console.log(`\n--- ${name} ${JSON.stringify(args).slice(0, 110)} | ${body.length} chars, ${Date.now() - t}ms${res.isError ? " | isError" : ""}\n${body.slice(0, 1600)}`);
   return { body, isError: Boolean(res.isError) };
@@ -34,7 +34,7 @@ const [auto, stale, alias] = await Promise.all([
 ]);
 assert.match(auto.body, /^pong\n\n\[.*auto: quick.*threadId /s);
 assert.match(stale.body, /^pong[\s\S]*recovered: gpt-0\.1-none was rejected/);
-assert.match(alias.body, /^pong[\s\S]*luna\/low \(named\)/);
+assert.match(alias.body, /^pong[\s\S]*luna\/low \(your choice\)/);
 const threadId = auto.body.match(/threadId ([\w-]+)/)[1];
 assert.match((await call("codex_run", { threadId, prompt: "What word did you just reply with? Reply with only that word.", sandbox: "read-only" })).body, /^pong/i);
 await call("codex_usage_report");

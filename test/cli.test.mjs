@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildExecArgs, parseEvents, sessionFacts } from "../lib/cli.js";
+import { buildExecArgs, buildReviewArgs, parseEvents, sessionFacts } from "../lib/cli.js";
 import { hintFor, recoveryFor } from "../lib/recover.js";
 
 test("rejected model recovers once; other errors don't", () => {
@@ -19,6 +19,14 @@ test("a run that already did work is never repeated", () => {
   assert.equal(r.worked, true);
   assert.equal(recoveryFor(r, { model: "x" }, "y"), null);
   assert.equal(recoveryFor({ error: "operation not supported" }, { model: "x" }, "y"), null);
+});
+
+test("review never mixes a target flag with a prompt", () => {
+  assert.deepEqual(buildReviewArgs({ uncommitted: true }), { args: ["review", "--uncommitted"], input: "" });
+  assert.deepEqual(buildReviewArgs({ base: "main" }).args, ["review", "--base", "main"]);
+  const both = buildReviewArgs({ commit: "abc", instructions: "races" });
+  assert.deepEqual(both.args, ["review", "-"]);
+  assert.match(both.input, /commit abc.*races/);
 });
 
 test("hints", () => {
