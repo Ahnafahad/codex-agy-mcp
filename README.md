@@ -24,13 +24,13 @@ codex_run({ prompt: "Add a dark mode toggle to settings.tsx. Done when npm test 
 
 | | v1 | v2 |
 |---|---|---|
-| Text returned to Claude, 730 real calls to both servers replayed | 2.26M characters | 0.70M (**−69%**) |
+| Text returned to Claude, 528 real calls to both servers replayed | 2.26M characters | 0.70M (**−69%**) |
 | Same, not counting the answers themselves | 1.77M | 0.21M (**−88%**) |
 | Everything, including the prompts Claude writes | 3.40M | 1.84M (**−46%**) |
 | Live A/B on this server, 3 tasks with hidden checks | 15,735 characters, 3/3 passed | 2,043, 3/3 passed (**−87%**) |
-| Router picks the family the user picked, runs it had not seen | 40% | **72%** |
+| Router picks the model family the user picked, 163 past Codex runs | 41% with learning off | **71% with learning on** |
 
-One person's history, characters rather than tokens. The replay assumes Claude still calls every helper tool as often as before. The A/B is too small to claim better answers, only that shorter prompts did not make them worse.
+One person's history, counted in characters rather than tokens. The replay covers the 528 of 709 calls that returned a result; the last text row adds the prompts and the other 181, which were denied or moved to the background. It assumes Claude still calls every helper tool as often as before. The router was replayed in time order, seeing only earlier runs, and its habit settings were tuned on the first half (second half alone: 72% Codex, 96% Gemini). The A/B is too small to claim better answers, only that shorter prompts did not make them worse.
 
 ## Tools
 
