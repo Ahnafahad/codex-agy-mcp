@@ -1,6 +1,6 @@
 {
   "name": "agy-mcp",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "description": "MCP server that lets Claude delegate tasks to Google's Antigravity CLI (agy) on your Google AI subscription quota, with a live self-updating model catalog, CLI-drift detection and automatic error recovery",
   "main": "index.js",
   "type": "module",
@@ -9,8 +9,8 @@
   },
   "scripts": {
     "start": "node index.js",
-    "test": "node --test test/unit.mjs",
-    "smoke": "node test/smoke.mjs"
+    "test": "node --test test/router.test.mjs test/cli.test.mjs",
+    "smoke": "node test/smoke.mjs", "learn": "node lib/learn.js"
   },
   "license": "MIT",
   "dependencies": {

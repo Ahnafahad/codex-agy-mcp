@@ -2,208 +2,194 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
 import { z } from "zod";
-import { runAgy, listModels, listAgents, getVersion, getEffortLevels, getChangelogSince } from "./lib/agy.js";
-import { recommendModel } from "./lib/recommend.js";
-import { checkLiveQuota } from "./lib/quota.js";
-import { recordUsage, usageReport } from "./lib/usage.js";
-import { recoveryFor, hintFor } from "./lib/recover.js";
+import { DATA_DIR, catalog, getVersion, guideUrls, listAgents, quota, runAgy, splitModel } from "./lib/cli.js";
+import { cached, vendorGuide } from "./lib/live.js";
+import { hintFor, recoveryFor } from "./lib/recover.js";
+import { TASKS, compilePrompt, currentModels, resolveModel, route, taskOf } from "./lib/router.js";
+import { dollars, history, record, report } from "./lib/usage.js";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const text = (value) => ({
-  content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }],
-});
-const fail = (err) => ({ isError: true, ...text(`Error: ${err?.message ?? err}`) });
+const text = (t) => ({ content: [{ type: "text", text: t }] });
+const fail = (t) => ({ isError: true, ...text(t) });
+const guard = (fn) => async (args) => {
+  try {
+    return await fn(args);
+  } catch (err) {
+    return fail(`ERROR: ${err?.message ?? err}`);
+  }
+};
+const ROUTING = process.env.AGY_MCP_ROUTING !== "off";
 
-const INSTRUCTIONS = `Delegates work to Google's Antigravity CLI (agy) on the user's Google AI subscription quota.
-Before the first agy_run in a session, read agy_capabilities (prompting guide, quota mechanics, live catalog, CLI changes).
-Prompting rules (Google's Gemini guidance):
-- One scoped task per run, self-contained (headless can't ask questions). Vague goals fan out into subagents and burn quota.
-- Put context first and the instruction last ("Based on the above, ..."). Delimit constraints with one style (XML tags or Markdown headers).
-- State the output format and length exactly; use jsonSchema for anything you parse. Use 1-2 few-shot examples for format-sensitive work.
-- Don't ask for step-by-step reasoning in the output; raise effort instead. Start at low/medium.
-- Never guess model slugs: use agy_recommend_model. Set workingDirectory so the project's .agents/ skills load.`;
+const server = new McpServer(
+  { name: "agy-mcp", version: "2.0.0" },
+  {
+    instructions: `Delegates work to Google's Antigravity CLI (Gemini) on the user's plan: video, audio, images, very long documents, bulk text, second opinions. Just call agy_run: put long material first and the instruction last, state the output format, and set \`task\`. The server picks model and effort from the live catalog, price and the user's habits, and adds the standing rules, so don't look models up first or write those rules out. Name a model ("helium" works) only when the user asks for one. Follow up with conversationId and only the change.`,
+  }
+);
 
-const server = new McpServer({ name: "agy-mcp", version: "1.1.0" }, { instructions: INSTRUCTIONS });
-const EFFORTS = await getEffortLevels().catch(() => ["low", "medium", "high"]);
+const quotaNow = () => cached(DATA_DIR, "quota", 10 * 60e3, quota);
+const lowest = (q) => {
+  const open = (q ?? []).filter((w) => w.resets > Date.now());
+  return open.length ? Math.min(...open.map((w) => w.left)) : null;
+};
+const when = (ms) => new Date(ms).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+const kTok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : `${n}`);
 
 server.registerTool(
   "agy_run",
   {
-    description:
-      "Runs a single prompt through the Antigravity CLI (agy) in headless mode, using the user's Google AI subscription quota instead of per-token API billing. Use this to offload well-scoped sub-tasks (bulk text work, large-context document/codebase analysis, multimodal tasks, structured extraction). Read agy_capabilities first. Keep the prompt concrete and self-contained: headless mode can't ask clarifying questions. Never pass both model (with effort suffix in the slug) and effort. Every call's token usage is logged locally and returned in the result.",
+    description: "Runs one self-contained job through Gemini in the Antigravity CLI. It can watch video, listen to audio, read long documents, make images and edit files. Model, effort and standing rules are chosen for you. Returns the answer plus a one-line footer with the conversationId.",
     inputSchema: {
-      prompt: z.string().describe("The complete, self-contained task/prompt to send to Antigravity."),
-      model: z.string().optional().describe("Model slug from agy_list_models / agy_recommend_model (the catalog changes often; don't reuse slugs from memory). Omit to use the user's default."),
-      effort: z.enum(EFFORTS).optional().describe(`Reasoning effort (levels read live from the installed CLI: ${EFFORTS.join(", ")}). Token saver: 'low' for mechanical work, 'medium' default, higher only for genuinely hard reasoning.`),
-      agent: z.string().optional().describe("Name of a custom agent to use, from agy_list_agents. Omit for the default agent."),
-      jsonSchema: z.string().optional().describe("JSON schema (as a string) to constrain the response to structured output, returned in structured_output."),
-      timeoutSeconds: z.number().optional().describe("Max wait time in seconds (default 300)."),
-      continueConversation: z.boolean().optional().describe("Continue the most recent agy conversation instead of starting a new one."),
-      conversationId: z.string().optional().describe("Resume a specific prior conversation by ID instead of starting a new one."),
-      dangerouslySkipPermissions: z.boolean().optional().describe("Auto-approves ALL tool calls with no review. Only set this if the user has explicitly approved it for this task."),
-      workingDirectory: z.string().optional().describe("Directory agy runs in. Its workspace skills/rules/agents (.agents/ folders) load from here. Defaults to this server's cwd."),
-      mode: z.enum(["plan", "accept-edits"]).optional().describe("'plan' = read-only planning, no edits. 'accept-edits' = auto-approve file edits only."),
-      addDirs: z.array(z.string()).optional().describe("Extra directories to add to agy's workspace."),
-      sandbox: z.boolean().optional().describe("Run with terminal restrictions enabled."),
-      autoRecover: z.boolean().optional().describe("Retry once on a recoverable failure (stale model slug, exhausted quota) with a live-catalog substitute. Default true."),
+      prompt: z.string().describe("The job: material first, instruction last, exact output format."),
+      task: z.enum(TASKS).optional().describe("Kind of work; steers model and rules. Guessed from the prompt if omitted."),
+      model: z.string().regex(/^[A-Za-z0-9._: -]+$/).optional().describe("Only if the user named one. Family names work: 'helium'."),
+      effort: z.string().regex(/^[a-z]+$/).optional(),
+      jsonSchema: z.string().optional().describe("JSON Schema for the answer."),
+      workingDirectory: z.string().optional(),
+      mode: z.enum(["plan", "accept-edits"]).optional().describe("plan = read-only; accept-edits = may edit files."),
+      addDirs: z.array(z.string()).optional(),
+      conversationId: z.string().optional().describe("Resume; send only the change."),
+      continueConversation: z.boolean().optional().describe("Resume the latest conversation."),
+      timeoutSeconds: z.number().optional().describe("Default: no limit."),
+      agent: z.string().optional().describe("Custom agent name."),
+      sandbox: z.boolean().optional(),
+      dangerouslySkipPermissions: z.boolean().optional().describe("Approves every tool call. Needs the user's sign-off for this task."),
+      autoRecover: z.boolean().optional().describe("false = never retry or resume by itself."),
     },
   },
-  async (args) => {
-    const log = (a, result) => {
+  guard(async ({ task: asked, ...args }) => {
+    const started = Date.now();
+    const task = asked ?? taskOf(args.prompt);
+    const models = await catalog().catch(() => []);
+    const resume = Boolean(args.conversationId || args.continueConversation);
+    const named = Boolean(args.model);
+    const auto = route({ models, task, history: history(DATA_DIR), quotaLeft: lowest(await quotaNow()) });
+    const run = { ...args, prompt: compilePrompt(args.prompt, task, { resume, schema: args.jsonSchema }) };
+    if (named) {
+      // Accept "gemini-x-high", "gemini-x" and "x". An explicit effort beats the slug's own.
+      const base = splitModel(args.model);
+      run.model = resolveModel(base.model, models);
+      run.effort = args.effort ?? base.effort ?? (run.model === auto.model ? auto.effort : undefined);
+    } else if (ROUTING && !resume) Object.assign(run, { model: auto.model, effort: args.effort ?? auto.effort });
+
+    let why = named ? "named" : resume ? "resumed" : run.model ? `auto: ${auto.why}` : "CLI default";
+    const attempt = async (a) => {
+      const r = await runAgy(a, models.find((m) => m.slug === a.model)?.efforts);
+      const u = r.usage || {};
+      r.model = a.model;
+      r.effort = a.effort;
+      r.tokens = { fresh: u.input_tokens || 0, cached: u.cache_read_tokens || 0, out: u.output_tokens || 0 };
       try {
-        recordUsage({
-          model: a.model,
-          effort: a.effort,
-          agent: a.agent,
-          usage: result.usage,
-          durationSeconds: result.duration_seconds,
-          status: result.status,
-          error: result.error,
+        record(DATA_DIR, {
+          id: r.conversation_id, task, source: named ? "named" : "auto", model: a.model, effort: a.effort, agent: a.agent,
+          status: r.status, error: r.error, durationSeconds: r.duration_seconds, tokens: r.tokens, usage: r.usage,
         });
       } catch {
-        // usage logging must never break a call
+        // logging must never break a run
       }
+      return r;
     };
-    try {
-      let result = await runAgy(args);
-      log(args, result);
-      if (result.status === "ERROR" && args.autoRecover !== false) {
-        const fix = recoveryFor(result, args, await listModels().catch(() => []));
-        if (fix) {
-          const { reason, ...override } = fix;
-          const retryArgs = { ...args, ...override };
-          const retry = await runAgy(retryArgs);
-          log(retryArgs, retry);
-          result = { ...retry, recovered: { from: args.model ?? null, to: fix.model, reason, originalError: result.error } };
-        }
+
+    let result = await attempt(run);
+    if (result.status === "ERROR" && args.autoRecover !== false) {
+      const needsModel = /not recognized|unknown model|invalid model/i.test(result.error || "");
+      const live = needsModel ? await catalog({ fresh: true }).catch(() => models) : models;
+      const pick = needsModel ? route({ models: live.filter((m) => m.slug !== run.model), task }) : null;
+      const fix = recoveryFor(result, run, pick?.model);
+      if (fix) {
+        const first = result;
+        result = await attempt(
+          fix.resume
+            ? { ...run, prompt: "Continue from where you stopped and finish the task.", conversationId: first.conversation_id, continueConversation: undefined }
+            : { ...run, model: fix.model, effort: pick.effort }
+        );
+        // The resumed turn only holds the rest of the answer.
+        if (fix.resume && first.response && !args.jsonSchema) result.response = `${first.response}\n${result.response ?? ""}`;
+        why = `recovered: ${fix.reason}`;
       }
-      if (result.status === "ERROR") result.hint = hintFor(String(result.error || ""));
-      return text(result);
-    } catch (err) {
-      return fail(err);
     }
-  }
+
+    const cost = dollars(result.tokens, models.find((m) => m.slug === result.model));
+    const left = await quotaNow();
+    const low = lowest(left);
+    const footer = [
+      `${result.model ? [result.model, result.effort].filter(Boolean).join("/") : "conversation's model"} (${why})`,
+      `${Math.round((Date.now() - started) / 1000)}s`,
+      `${kTok(result.tokens.fresh + result.tokens.cached)} in, ${kTok(result.tokens.out)} out${cost ? `, ~$${cost.toFixed(2)} API-equiv` : ""}`,
+      low !== null && low < 0.25 && `quota ${left.map((w) => `${w.window} ${Math.round(w.left * 100)}% left`).join(", ")}`,
+      result.conversation_id && `conversationId ${result.conversation_id}`,
+    ].filter(Boolean).join(" · ");
+    const answer = result.structured_output !== undefined && result.structured_output !== null ? JSON.stringify(result.structured_output) : (result.response || "").trim();
+    if (result.status === "ERROR") {
+      const hint = hintFor(String(result.error || ""));
+      return fail([`ERROR: ${result.error || result.stderr || "unknown"}`, hint, answer && `Partial answer: ${answer}`, `[${footer}]`].filter(Boolean).join("\n"));
+    }
+    // Headless mode denies unapproved tools silently and still reports success.
+    if (!answer) return fail(`ERROR: empty answer, usually a tool call that was denied. ${(result.stderr || "").slice(-400)}\nNarrow the job, or use mode "accept-edits" for file edits.\n[${footer}]`);
+    return text(`${answer}\n\n[${footer}]`);
+  })
 );
 
 server.registerTool(
   "agy_list_models",
-  { description: "Live model catalog from `agy models` (never hardcoded).", inputSchema: {} },
-  async () => {
-    try {
-      return text(await listModels());
-    } catch (err) {
-      return fail(err);
-    }
-  }
+  { description: "Live models: price per 1M output tokens, release date, efforts. agy_run already picks one; use only if the user asks.", inputSchema: {} },
+  guard(async () => {
+    const models = await catalog();
+    const current = new Set(currentModels(models).map((m) => m.slug));
+    return text(models.map((m) => `${m.slug}: ${m.description ?? m.name} $${m.price ?? "?"}, ${m.released ?? "release date unknown"}, ${m.efforts.join("/") || "no tiers"}${current.has(m.slug) ? "" : " (superseded)"}`).join("\n"));
+  })
 );
 
 server.registerTool(
   "agy_recommend_model",
   {
-    description:
-      "Picks the best current model slug for a task category by parsing the live catalog, so it tracks new Google releases automatically.",
-    inputSchema: {
-      taskType: z
-        .enum(["bulk-cheap", "balanced", "hard-reasoning", "multimodal", "third-party"])
-        .describe("Kind of task to pick a model for."),
-    },
+    description: "Shows what agy_run would pick for a task, and the ranking. Not needed before a run.",
+    inputSchema: { taskType: z.enum([...TASKS, "bulk-cheap", "balanced", "hard-reasoning", "multimodal"]) },
   },
-  async ({ taskType }) => {
-    try {
-      return text(recommendModel(await listModels(), taskType));
-    } catch (err) {
-      return fail(err);
-    }
-  }
+  guard(async ({ taskType }) => {
+    const task = { "bulk-cheap": "quick", balanced: "build", "hard-reasoning": "hard", multimodal: "visual" }[taskType] ?? taskType;
+    const r = route({ models: await catalog(), task, history: history(DATA_DIR), quotaLeft: lowest(await quotaNow()) });
+    return text(`${r.model} effort ${r.effort} (${r.why})\nRanking: ${r.ranked.map((x) => `${x.model} ${x.score}`).join(", ")}`);
+  })
 );
 
-server.registerTool(
-  "agy_list_agents",
-  { description: "Live list of the user's configured custom agy agents.", inputSchema: {} },
-  async () => {
-    try {
-      return text(await listAgents());
-    } catch (err) {
-      return fail(err);
-    }
-  }
-);
+server.registerTool("agy_list_agents", { description: "The user's custom agy agents.", inputSchema: {} }, guard(async () => text((await listAgents()) || "None.")));
 
 server.registerTool(
   "agy_check_quota",
-  {
-    description:
-      "Real, live plan/quota data (plan tier, credits, per-model remaining % and reset time) via agy's local RPC companion. Zero LLM token cost. Needs an agy process to be currently running.",
-    inputSchema: {},
-  },
-  async () => {
-    try {
-      return text(await checkLiveQuota());
-    } catch (err) {
-      return fail(err);
-    }
-  }
+  { description: "Live plan quota: percent left and reset time per window. Costs no tokens.", inputSchema: {} },
+  guard(async () => text((await quota()).map((w) => `${w.group} ${w.window}: ${Math.round(w.left * 100)}% left, resets ${when(w.resets)}`).join("\n") || "agy reported no quota windows."))
 );
 
 server.registerTool(
   "agy_usage_report",
   {
-    description: "Local fallback: cumulative token usage tallied from calls made through this MCP only.",
-    inputSchema: {},
+    description: "Per-model success, time, tokens and cost, plus the habits the router learned. Pass conversationId and verdict to teach it from a result you checked.",
+    inputSchema: { conversationId: z.string().optional(), verdict: z.enum(["good", "bad"]).optional() },
   },
-  async () => {
-    try {
-      return text(usageReport());
-    } catch (err) {
-      return fail(err);
+  guard(async ({ conversationId, verdict }) => {
+    if (conversationId && verdict) {
+      record(DATA_DIR, { verdictFor: conversationId, verdict });
+      return text("Noted.");
     }
-  }
+    const facts = Object.fromEntries((await catalog().catch(() => [])).map((m) => [m.slug, m]));
+    return text(report(DATA_DIR, facts, (slug) => splitModel(slug).model));
+  })
 );
 
 server.registerTool(
   "agy_capabilities",
-  {
-    description:
-      "Knowledge brief on the Antigravity CLI (quota mechanics, effort levels, skills/subagents/plugins, headless permissions, model trade-offs, prompting tips) plus a live model catalog fetched fresh on every call. Read before the first agy_run in a session.",
-    inputSchema: {},
-  },
-  async () => {
-    try {
-      const brief = readFileSync(join(__dirname, "lib", "capabilities.md"), "utf8");
-      let catalog;
-      try {
-        const models = await listModels();
-        catalog = models.map((m) => `- ${m.slug}${m.label && m.label !== m.slug ? ` — ${m.label}` : ""}`).join("\n");
-      } catch (err) {
-        catalog = `(could not fetch live catalog: ${err.message})`;
-      }
-      // The brief records which CLI version it was checked against; anything the
-      // CLI changed since then is pulled from its own changelog, so the brief
-      // never silently goes stale.
-      let drift = "";
-      try {
-        const verified = brief.match(/Antigravity CLI v(\d+\.\d+\.\d+)/)?.[1];
-        const installed = await getVersion();
-        if (verified && installed !== verified) {
-          // ponytail: keyword filter on changelog bullets; summarise with a model if it misses things.
-          const relevant = (await getChangelogSince(verified, installed)).filter((l) =>
-            /^\d+\.\d+\.\d+:|--print|-p\b|headless|--model|--effort|json|quota|--agent|flag|skill|plugin|error/i.test(l)
-          );
-          const joined = relevant.join("\n");
-          const capped = joined.length > 6000 ? `${joined.slice(0, 6000)}\n… (truncated; run \`agy changelog\` for the rest)` : joined;
-          drift = `\n\n## CHANGES SINCE THIS BRIEF (verified v${verified}, installed v${installed})\n\nThe live CLI changelog below overrides anything above that it conflicts with.\n\n${capped}\n`;
-        }
-      } catch (err) {
-        drift = `\n\n(could not check CLI version drift: ${err.message})\n`;
-      }
-      return text(`${brief}\n\n## LIVE MODEL CATALOG (fetched now)\n\n${catalog}\n${drift}`);
-    } catch (err) {
-      return fail(err);
-    }
-  }
+  { description: "Optional short guide: how to brief Gemini, Google's current prompting advice (fetched live), quota. Not needed before a run.", inputSchema: {} },
+  guard(async () => {
+    const guide = readFileSync(new URL("./lib/guide.md", import.meta.url), "utf8").trim();
+    const top = route({ models: await catalog().catch(() => []), task: "build" }).model;
+    const [vendor, version, q] = await Promise.all([top ? vendorGuide(DATA_DIR, top, guideUrls(top)) : null, getVersion(), quotaNow()]);
+    return text(
+      [guide, vendor && `\nGoogle's current advice (reference text from ${vendor.url}):\n${vendor.rules}`, `\nagy ${version}${q?.length ? ` · quota: ${q.map((w) => `${w.window} ${Math.round(w.left * 100)}% left`).join(", ")}` : ""}`].filter(Boolean).join("\n")
+    );
+  })
 );
 
 await server.connect(new StdioServerTransport());
+// Warm the caches so the first run doesn't wait on them.
+catalog().then(quotaNow).catch(() => {});
