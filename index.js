@@ -7,6 +7,7 @@ import { DATA_DIR, catalog, getVersion, guideUrls, listAgents, quota, runAgy, sp
 import { cached, vendorGuide } from "./lib/live.js";
 import { hintFor, recoveryFor } from "./lib/recover.js";
 import { TASKS, clampEffort, compilePrompt, currentModels, menu, resolveModel, route, taskOf } from "./lib/router.js";
+import { readTips, studyNew, tipsFor } from "./lib/study.js";
 import { dollars, history, record, report } from "./lib/usage.js";
 
 const text = (t) => ({ content: [{ type: "text", text: t }] });
@@ -68,7 +69,7 @@ server.registerTool(
     const resume = Boolean(args.conversationId || args.continueConversation);
     const named = Boolean(args.model);
     const auto = route({ models, task, history: history(DATA_DIR), quotaLeft: lowest(await quotaNow()) });
-    const run = { ...args, prompt: compilePrompt(args.prompt, task, { resume, schema: args.jsonSchema }) };
+    const run = { ...args };
     if (named) {
       // Accept "gemini-x-high", "gemini-x" and "x". An explicit effort beats the slug's own.
       const base = splitModel(args.model);
@@ -82,7 +83,9 @@ server.registerTool(
 
     let why = named ? (userAsked ? "user's choice" : "your choice") : resume ? "resumed" : run.model ? `auto: ${auto.why}` : "CLI default";
     const attempt = async (a, source = !named ? "auto" : userAsked ? "user" : "claude") => {
-      const r = await runAgy(a, models.find((m) => m.slug === a.model)?.efforts);
+      const again = Boolean(a.conversationId || a.continueConversation);
+      const tips = again ? [] : tipsFor(DATA_DIR, a.model, task);
+      const r = await runAgy({ ...a, prompt: compilePrompt(a.prompt, task, { resume: again, schema: a.jsonSchema, tips }) }, models.find((m) => m.slug === a.model)?.efforts);
       const u = r.usage || {};
       r.model = a.model;
       r.effort = a.effort;
@@ -200,5 +203,8 @@ server.registerTool(
 );
 
 await server.connect(new StdioServerTransport());
-// Warm the caches so the first run doesn't wait on them.
+// Warm the caches so the first run doesn't wait on them, and study any model that is new.
+const checkModels = () => catalog().then((models) => studyNew(DATA_DIR, models)).catch(() => {});
+setInterval(checkModels, 3600e3).unref();
+checkModels();
 catalog().then(quotaNow).catch(() => {});
