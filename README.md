@@ -16,6 +16,7 @@ codex_run({ prompt: "Add a dark mode toggle to settings.tsx. Done when npm test 
 
 - **Costs Claude far fewer tokens.** No guide to read first, no model lookup, no duplicated answers, no JSON wrapper.
 - **Stays current without updates.** Models come from the installed CLI, prices and release dates from [models.dev](https://models.dev), and prompting advice from OpenAI's own docs. No model name appears in the code, so a new or renamed model needs no release.
+- **Learns how to prompt a new model.** When a model first appears in your CLI, a background job runs once: it reads OpenAI's prompting guide for it, turns that into a few one-line tips, and sits a set of exams with and without each one. A tip is added to later prompts only if it scores higher, then higher again on new questions. All testing runs on Gemini through the `agy` CLI, so it uses no Codex quota; that Gemini results carry over to a Codex model is an assumption. Without `agy`, nothing is added. Run it by hand with `npm run study -- <model>`; switch it off with `DELEGATE_STUDY=off`. Results are in `tips.json` in the data folder. First results, `gpt-6.2-sol` guide tested on Gemini, 25 December 2026: no tip kept. Coding and exact-text answers were already at full marks; on the hardest review exam one tip rose from 33% to 51%, then fell from 50% to 45% on new questions, so it was dropped.
 - **Claude picks the model, unless you name one.** The live models and prices are in the tool description, so Claude can choose without a lookup, or leave it to the server. A model you name always wins, and only those picks are learned. The habit follows the family: ask for `sol` today and you get the next `sol` when it ships. A habit never pulls real work down to the cheapest model.
 - **Watches cost.** Cheap models for mechanical work, the flagship for hard problems, and cheaper picks when your plan quota runs low.
 - **Is honest about failures.** Retries are shown in the footer, a killed run is an error, and a job that already did work is never run twice.
@@ -84,6 +85,6 @@ npm test        # offline
 npm run smoke   # end to end against your real CLI; uses a little quota
 ```
 
-`lib/router.js`, `lib/live.js`, `lib/usage.js` and `lib/learn.js` are identical in [codex-mcp](https://github.com/Ahnafahad/codex-mcp) and [agy-mcp](https://github.com/Ahnafahad/agy-mcp). Change both.
+`lib/router.js`, `lib/live.js`, `lib/usage.js`, `lib/learn.js`, `lib/exam.js` and `lib/study.js` are identical in [codex-mcp](https://github.com/Ahnafahad/codex-mcp) and [agy-mcp](https://github.com/Ahnafahad/agy-mcp). Change both.
 
 Not affiliated with Anthropic, OpenAI or Google. MIT.

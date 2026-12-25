@@ -7,6 +7,7 @@ import { DATA_DIR, catalog, getVersion, guideUrls, runCodex, runReview, sessionF
 import { cached, vendorGuide } from "./lib/live.js";
 import { hintFor, recoveryFor } from "./lib/recover.js";
 import { TASKS, compilePrompt, currentModels, menu, resolveModel, route, taskOf } from "./lib/router.js";
+import { readTips, studyNew, tipsFor } from "./lib/study.js";
 import { dollars, history, record, report } from "./lib/usage.js";
 
 const text = (t) => ({ content: [{ type: "text", text: t }] });
@@ -68,7 +69,7 @@ server.registerTool(
     const usable = (list) => (args.images?.length ? list.filter((m) => m.inputModalities?.includes("image") ?? true) : list);
     const auto = route({ models: usable(models), task, history: history(DATA_DIR), quotaLeft: lowest(await quotaNow()) });
     const makesImage = /\b(create|generate|draw|make|design|edit|paint)\b[^.\n]{0,60}\b(image|illustration|picture|photo|poster|icon|logo)s?\b/i;
-    const run = { ...args, imageGeneration: args.imageGeneration ?? makesImage.test(args.prompt), prompt: compilePrompt(args.prompt, task, { resume: args.threadId, schema: args.outputSchema }) };
+    const run = { ...args, imageGeneration: args.imageGeneration ?? makesImage.test(args.prompt) };
     if (named) run.model = resolveModel(args.model, models);
     // A resumed thread keeps its own model unless the caller changes it.
     else if (ROUTING && !args.threadId) Object.assign(run, { model: auto.model, effort: args.effort ?? auto.effort });
@@ -76,7 +77,8 @@ server.registerTool(
     let why = named ? (userAsked ? "user's choice" : "your choice") : args.threadId ? "resumed" : run.model ? `auto: ${auto.why}` : "CLI default";
     const attempt = async (a, source = !named ? "auto" : userAsked ? "user" : "claude") => {
       const t0 = Date.now();
-      const r = await runCodex(a);
+      const tips = a.threadId ? [] : tipsFor(DATA_DIR, a.model, task);
+      const r = await runCodex({ ...a, prompt: compilePrompt(a.prompt, task, { resume: a.threadId, schema: a.outputSchema, tips }) });
       const facts = r.threadId ? sessionFacts(r.threadId) : null;
       if (facts?.quota.length) await cached(DATA_DIR, "quota", 0, async () => facts.quota);
       r.model = facts?.model ?? a.model;
@@ -198,5 +200,8 @@ server.registerTool(
 );
 
 await server.connect(new StdioServerTransport());
-// Warm the caches so the first run doesn't wait on them.
+// Warm the caches so the first run doesn't wait on them, and study any model that is new.
+const checkModels = () => catalog().then((models) => studyNew(DATA_DIR, models)).catch(() => {});
+setInterval(checkModels, 3600e3).unref();
+checkModels();
 catalog().then(quotaNow).catch(() => {});
