@@ -49,7 +49,7 @@ One person's history, counted in characters rather than tokens. The replay cover
 
 Paste this into Claude Code:
 
-> Set up https://github.com/Ahnafahad/agy-mcp for me. Follow the Setup section of its README step by step, check each step before the next, and guide me through anything I have to do myself.
+> Set up agy-mcp from https://github.com/Ahnafahad/codex-agy-mcp for me. Follow the Setup section of agy-mcp/README.md step by step, check each step before the next, and guide me through anything I have to do myself.
 
 You need [Claude Code](https://claude.com/claude-code), Git, Node.js 20.11 or newer, and a Google account. You don't need the Antigravity CLI yet; that is step 2.
 
@@ -81,16 +81,16 @@ Claude: run each check first and skip what is already done. Before you install a
 
    A browser opens. They choose their Google account, approve, and come back to say it's done. No browser on that machine (SSH, server)? Use `agy login --no-browser` instead: it prints a link to open on another device. Run the check again, and go on only when it passes.
 
-4. **This server.** Clone it somewhere permanent, because Claude Code runs it from that folder:
+4. **This server.** Clone it somewhere permanent (once; both servers are in the same repo), because Claude Code runs it from that folder:
 
    ```bash
-   git clone https://github.com/Ahnafahad/agy-mcp.git
-   cd agy-mcp
+   git clone https://github.com/Ahnafahad/codex-agy-mcp.git
+   cd codex-agy-mcp/agy-mcp
    npm install
-   claude mcp add agy-mcp -s user -- node "/absolute/path/to/agy-mcp/index.js"
+   claude mcp add agy-mcp -s user -- node "/absolute/path/to/codex-agy-mcp/agy-mcp/index.js"
    ```
 
-   Use the real absolute path; on Windows write it with forward slashes, like `C:/Users/you/agy-mcp/index.js`. Then `claude mcp list` should show `agy-mcp` as connected.
+   Use the real absolute path; on Windows write it with forward slashes, like `C:/Users/you/codex-agy-mcp/agy-mcp/index.js`. Then `claude mcp list` should show `agy-mcp` as connected.
 
 5. **Restart.** The user closes Claude Code and its terminal, opens a new terminal, and starts Claude Code again. The tools appear only after this.
 
@@ -134,6 +134,6 @@ npm test        # offline
 npm run smoke   # end to end against your real CLI; uses a little quota
 ```
 
-`lib/router.js`, `lib/live.js`, `lib/usage.js`, `lib/learn.js`, `lib/exam.js` and `lib/study.js` are identical in [codex-mcp](https://github.com/Ahnafahad/codex-mcp) and [agy-mcp](https://github.com/Ahnafahad/agy-mcp). Change both.
+`lib/router.js`, `lib/live.js`, `lib/usage.js`, `lib/learn.js`, `lib/exam.js` and `lib/study.js` are identical in `codex-mcp` and `agy-mcp`. Change both; the tests on GitHub fail if they differ.
 
 Not affiliated with Anthropic, OpenAI or Google. MIT.

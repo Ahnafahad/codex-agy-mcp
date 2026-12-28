@@ -34,10 +34,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Ahnafahad/codex-mcp.git"
+    "url": "git+https://github.com/Ahnafahad/codex-agy-mcp.git",
+    "directory": "codex-mcp"
   },
-  "homepage": "https://github.com/Ahnafahad/codex-mcp#readme",
+  "homepage": "https://github.com/Ahnafahad/codex-agy-mcp/tree/master/codex-mcp#readme",
   "bugs": {
-    "url": "https://github.com/Ahnafahad/codex-mcp/issues"
+    "url": "https://github.com/Ahnafahad/codex-agy-mcp/issues"
   }
 }

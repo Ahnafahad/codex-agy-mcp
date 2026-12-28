@@ -49,7 +49,7 @@ One person's history, counted in characters rather than tokens. The replay cover
 
 Paste this into Claude Code:
 
-> Set up https://github.com/Ahnafahad/codex-mcp for me. Follow the Setup section of its README step by step, check each step before the next, and guide me through anything I have to do myself.
+> Set up codex-mcp from https://github.com/Ahnafahad/codex-agy-mcp for me. Follow the Setup section of codex-mcp/README.md step by step, check each step before the next, and guide me through anything I have to do myself.
 
 You need [Claude Code](https://claude.com/claude-code), Git, Node.js 20.11 or newer, and a ChatGPT account whose plan includes Codex. You don't need the Codex CLI yet; that is step 2.
 
@@ -81,16 +81,16 @@ Claude: run each check first and skip what is already done. Before you install a
 
    A browser opens. They sign in with their ChatGPT account, approve, and come back to say it's done. No browser on that machine (SSH, server)? Use `codex login --device-auth` instead: it prints a link to open on another device. Device code login must first be turned on in ChatGPT security settings. Run the check again, and go on only when it passes.
 
-4. **This server.** Clone it somewhere permanent, because Claude Code runs it from that folder:
+4. **This server.** Clone it somewhere permanent (once; both servers are in the same repo), because Claude Code runs it from that folder:
 
    ```bash
-   git clone https://github.com/Ahnafahad/codex-mcp.git
-   cd codex-mcp
+   git clone https://github.com/Ahnafahad/codex-agy-mcp.git
+   cd codex-agy-mcp/codex-mcp
    npm install
-   claude mcp add codex-mcp -s user -- node "/absolute/path/to/codex-mcp/index.js"
+   claude mcp add codex-mcp -s user -- node "/absolute/path/to/codex-agy-mcp/codex-mcp/index.js"
    ```
 
-   Use the real absolute path; on Windows write it with forward slashes, like `C:/Users/you/codex-mcp/index.js`. Then `claude mcp list` should show `codex-mcp` as connected.
+   Use the real absolute path; on Windows write it with forward slashes, like `C:/Users/you/codex-agy-mcp/codex-mcp/index.js`. Then `claude mcp list` should show `codex-mcp` as connected.
 
 5. **Restart.** The user closes Claude Code and its terminal, opens a new terminal, and starts Claude Code again. The tools appear only after this.
 
@@ -134,6 +134,6 @@ npm test        # offline
 npm run smoke   # end to end against your real CLI; uses a little quota
 ```
 
-`lib/router.js`, `lib/live.js`, `lib/usage.js`, `lib/learn.js`, `lib/exam.js` and `lib/study.js` are identical in [codex-mcp](https://github.com/Ahnafahad/codex-mcp) and [agy-mcp](https://github.com/Ahnafahad/agy-mcp). Change both.
+`lib/router.js`, `lib/live.js`, `lib/usage.js`, `lib/learn.js`, `lib/exam.js` and `lib/study.js` are identical in `codex-mcp` and `agy-mcp`. Change both; the tests on GitHub fail if they differ.
 
 Not affiliated with Anthropic, OpenAI or Google. MIT.
