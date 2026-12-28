@@ -103,6 +103,7 @@ Claude: run each check first and skip what is already done. Before you install a
 | `Failed to launch agy` | The CLI isn't installed, or Claude Code started before it was. Do step 2, then step 5. Still failing? Add `-e AGY_PATH=/full/path/to/agy` (step 4) after `-s user`. |
 | `Sign-in or authentication error` | Step 3. |
 | `claude mcp list` says failed to connect | Run `node index.js` in the server's folder and read the error. Usually `npm install` was skipped or Node is older than 20.11. |
+| `claude mcp list` says not checked, folder not trusted | Not an error. Start `claude` in that folder once and accept the trust question, or just go on to step 5. |
 | `already exists` from `claude mcp add` | `claude mcp remove agy-mcp -s user`, then add it again. |
 
 Optional: `npm run learn` teaches the router from your past Claude Code sessions. It reads `~/.claude/projects` on your machine and stores only time, task type, model, effort and status.
