@@ -47,15 +47,63 @@ One person's history, counted in characters rather than tokens. The replay cover
 
 ## Setup
 
-1. Install the Codex CLI and sign in (`codex login`).
-2. Install this server:
+Paste this into Claude Code:
+
+> Set up https://github.com/Ahnafahad/codex-mcp for me. Follow the Setup section of its README step by step, check each step before the next, and guide me through anything I have to do myself.
+
+You need [Claude Code](https://claude.com/claude-code), Git, Node.js 20.11 or newer, and a ChatGPT account whose plan includes Codex. You don't need the Codex CLI yet; that is step 2.
+
+### Steps (for Claude, or by hand)
+
+Claude: run each check first and skip what is already done. Before you install anything, tell the user what it is and get their yes. Signing in is the user's part: never ask for a password, code or API key in the chat.
+
+1. **Node and Git.** `node --version` must say 20.11 or higher, and `git --version` must work. If not, get them from [nodejs.org](https://nodejs.org) and [git-scm.com](https://git-scm.com).
+
+2. **Codex CLI.** Check with `codex --version`. If it is missing:
 
    ```bash
-   git clone https://github.com/Ahnafahad/codex-mcp.git && cd codex-mcp && npm install
-   claude mcp add codex-mcp -s user -- node /absolute/path/to/codex-mcp/index.js
+   # macOS, Linux
+   curl -fsSL https://chatgpt.com/codex/install.sh | sh
    ```
 
-3. Restart Claude Code.
+   ```powershell
+   # Windows (PowerShell)
+   powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"
+   ```
+
+   The command may not be found until a new terminal is opened. `npm install -g @openai/codex` works too, on any system.
+
+3. **Sign in.** Check with `codex login status` (it says "Logged in"). If not signed in, ask the user to open a **new terminal window of their own** and run:
+
+   ```bash
+   codex login
+   ```
+
+   A browser opens. They sign in with their ChatGPT account, approve, and come back to say it's done. No browser on that machine (SSH, server)? Use `codex login --device-auth` instead: it prints a link to open on another device. Device code login must first be turned on in ChatGPT security settings. Run the check again, and go on only when it passes.
+
+4. **This server.** Clone it somewhere permanent, because Claude Code runs it from that folder:
+
+   ```bash
+   git clone https://github.com/Ahnafahad/codex-mcp.git
+   cd codex-mcp
+   npm install
+   claude mcp add codex-mcp -s user -- node "/absolute/path/to/codex-mcp/index.js"
+   ```
+
+   Use the real absolute path; on Windows write it with forward slashes, like `C:/Users/you/codex-mcp/index.js`. Then `claude mcp list` should show `codex-mcp` as connected.
+
+5. **Restart.** The user closes Claude Code and its terminal, opens a new terminal, and starts Claude Code again. The tools appear only after this.
+
+6. **Try it.** The user says: *"Ask Codex to reply with the word ready."* An answer with a footer like `[model/effort · 5s · …]` means everything works.
+
+### If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| `Failed to launch codex` | The CLI isn't installed, or Claude Code started before it was. Do step 2, then step 5. Still failing? Add `-e CODEX_PATH=/full/path/to/codex` (step 4) after `-s user`. |
+| `Not logged in` | Step 3. |
+| `claude mcp list` says failed to connect | Run `node index.js` in the server's folder and read the error. Usually `npm install` was skipped or Node is older than 20.11. |
+| `already exists` from `claude mcp add` | `claude mcp remove codex-mcp -s user`, then add it again. |
 
 Optional: `npm run learn` teaches the router from your past Claude Code sessions. It reads `~/.claude/projects` on your machine and stores only time, task type, model, effort and status.
 
