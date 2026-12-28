@@ -1,0 +1,43 @@
+{
+  "name": "codex-mcp",
+  "version": "2.0.0",
+  "description": "Hand work from Claude Code to OpenAI's Codex CLI in one call. Picks the model from live data, learns your habits, and returns 69% less text to Claude.",
+  "main": "index.js",
+  "type": "module",
+  "bin": {
+    "codex-mcp": "./index.js"
+  },
+  "files": [
+    "index.js",
+    "lib/"
+  ],
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test test/router.test.mjs test/cli.test.mjs test/start.test.mjs test/study.test.mjs",
+    "smoke": "node test/smoke.mjs", "learn": "node lib/learn.js",
+    "study": "node lib/study.js"
+  },
+  "engines": {
+    "node": ">=20.11"
+  },
+  "keywords": [
+    "mcp",
+    "codex",
+    "openai",
+    "claude",
+    "model-context-protocol"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "zod": "^4.5.4"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ahnafahad/codex-mcp.git"
+  },
+  "homepage": "https://github.com/Ahnafahad/codex-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/Ahnafahad/codex-mcp/issues"
+  }
+}
