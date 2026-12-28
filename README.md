@@ -47,15 +47,63 @@ One person's history, counted in characters rather than tokens. The replay cover
 
 ## Setup
 
-1. Install the Antigravity CLI and sign in once (run `agy`).
-2. Install this server:
+Paste this into Claude Code:
+
+> Set up https://github.com/Ahnafahad/agy-mcp for me. Follow the Setup section of its README step by step, check each step before the next, and guide me through anything I have to do myself.
+
+You need [Claude Code](https://claude.com/claude-code), Git, Node.js 20.11 or newer, and a Google account. You don't need the Antigravity CLI yet; that is step 2.
+
+### Steps (for Claude, or by hand)
+
+Claude: run each check first and skip what is already done. Before you install anything, tell the user what it is and get their yes. Signing in is the user's part: never ask for a password, code or API key in the chat.
+
+1. **Node and Git.** `node --version` must say 20.11 or higher, and `git --version` must work. If not, get them from [nodejs.org](https://nodejs.org) and [git-scm.com](https://git-scm.com).
+
+2. **Antigravity CLI.** Check with `agy --version`. If it is missing:
 
    ```bash
-   git clone https://github.com/Ahnafahad/agy-mcp.git && cd agy-mcp && npm install
-   claude mcp add agy-mcp -s user -- node /absolute/path/to/agy-mcp/index.js
+   # macOS, Linux
+   curl -fsSL https://antigravity.google/cli/install.sh | bash
    ```
 
-3. Restart Claude Code.
+   ```powershell
+   # Windows (PowerShell)
+   irm https://antigravity.google/cli/install.ps1 | iex
+   ```
+
+   The command may not be found until a new terminal is opened. Until then it is at `~/.local/bin/agy`, or `%LOCALAPPDATA%\agy\bin\agy.exe` on Windows.
+
+3. **Sign in.** Check with `agy login --status` (exit code 0 means signed in). If not signed in, ask the user to open a **new terminal window of their own** and run:
+
+   ```bash
+   agy login
+   ```
+
+   A browser opens. They choose their Google account, approve, and come back to say it's done. No browser on that machine (SSH, server)? Use `agy login --no-browser` instead: it prints a link to open on another device. Run the check again, and go on only when it passes.
+
+4. **This server.** Clone it somewhere permanent, because Claude Code runs it from that folder:
+
+   ```bash
+   git clone https://github.com/Ahnafahad/agy-mcp.git
+   cd agy-mcp
+   npm install
+   claude mcp add agy-mcp -s user -- node "/absolute/path/to/agy-mcp/index.js"
+   ```
+
+   Use the real absolute path; on Windows write it with forward slashes, like `C:/Users/you/agy-mcp/index.js`. Then `claude mcp list` should show `agy-mcp` as connected.
+
+5. **Restart.** The user closes Claude Code and its terminal, opens a new terminal, and starts Claude Code again. The tools appear only after this.
+
+6. **Try it.** The user says: *"Ask Gemini through agy to reply with the word ready."* An answer with a footer like `[model/effort · 5s · …]` means everything works.
+
+### If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| `Failed to launch agy` | The CLI isn't installed, or Claude Code started before it was. Do step 2, then step 5. Still failing? Add `-e AGY_PATH=/full/path/to/agy` (step 4) after `-s user`. |
+| `Sign-in or authentication error` | Step 3. |
+| `claude mcp list` says failed to connect | Run `node index.js` in the server's folder and read the error. Usually `npm install` was skipped or Node is older than 20.11. |
+| `already exists` from `claude mcp add` | `claude mcp remove agy-mcp -s user`, then add it again. |
 
 Optional: `npm run learn` teaches the router from your past Claude Code sessions. It reads `~/.claude/projects` on your machine and stores only time, task type, model, effort and status.
 
